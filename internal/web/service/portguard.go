@@ -290,12 +290,12 @@ var (
 )
 
 // markSSHAnswering marks the candidates where sshd answers as protected, which sshd_config may not say, so that the page shows what Plan
-// would refuse. A row that listens on loopback is looked at too: Plan probes the port by its number, whatever the row says.
+// would refuse. A closed row is left alone, or the admin could not untick it to open the port, and every Apply would be refused.
 func markSSHAnswering(candidates []PortGuardCandidate) {
 	var due []portguard.Port
 	sshVerdictsMu.Lock()
 	for _, c := range candidates {
-		if time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
+		if !c.Closed && time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
 			due = append(due, c.Port)
 		}
 	}
@@ -312,7 +312,7 @@ func markSSHAnswering(candidates []PortGuardCandidate) {
 		sshVerdicts[p] = sshVerdict{answers: slices.Contains(found, p), at: time.Now()}
 	}
 	for i, c := range candidates {
-		if sshVerdicts[c.Port].answers {
+		if !c.Closed && sshVerdicts[c.Port].answers {
 			candidates[i].Protected = true
 		}
 	}

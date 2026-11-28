@@ -107,6 +107,36 @@ func TestPortGuardStatusMarksARowOnLoopbackWhereSSHAnswers(t *testing.T) {
 	}
 }
 
+// A port that is closed already must stay tickable: marked, its box is greyed out and ticked, and every Apply from the page is refused.
+func TestPortGuardStatusLeavesAClosedPortWhereSSHAnswersToBeOpened(t *testing.T) {
+	store, _ := setupPortGuardTest(t)
+	port, asked, _ := greeter(t, sshBanner)
+	seedTCPInbound(t, "ssh", "0.0.0.0", port)
+	key := portguard.Port{Number: port, Proto: portguard.TCP}
+	store.state = portguard.State{Closed: []portguard.Port{key}}
+	if protectedPorts(t)[key] {
+		t.Error("a closed port is shown as always open: the admin cannot untick it to open the port")
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("a closed port was asked %d times, want none: nothing is shown from the answer", n)
+	}
+}
+
+// A change that is rolled back can close a port after its answer was kept, and the kept answer must not mark it then.
+func TestPortGuardStatusDoesNotMarkAPortThatWasClosedAfterTheAnswer(t *testing.T) {
+	store, _ := setupPortGuardTest(t)
+	port, _, _ := greeter(t, sshBanner)
+	seedTCPInbound(t, "ssh", "0.0.0.0", port)
+	key := portguard.Port{Number: port, Proto: portguard.TCP}
+	if !protectedPorts(t)[key] {
+		t.Fatal("the port where sshd answers is not protected")
+	}
+	store.state = portguard.State{Closed: []portguard.Port{key}}
+	if protectedPorts(t)[key] {
+		t.Error("a port that is closed now is shown as always open from an answer kept before: the admin cannot untick it")
+	}
+}
+
 // The page looks again every few seconds while a change waits, and each look would connect to every port of the host.
 func TestPortGuardStatusKeepsTheAnswerOfSSHForAMinute(t *testing.T) {
 	setupPortGuardTest(t)
