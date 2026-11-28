@@ -34,9 +34,8 @@ func (m *Manager) certFirewallOpener() PortOpener {
 	return m.certFirewall
 }
 
-// rounds keeps the challenge port open for each domain from the start of an order for its certificate to its end. Its lock guards
-// the map alone and is never held while the firewall is waited for, so that no order, and no caller that holds a lock of the
-// manager, waits for another's.
+// rounds keeps the challenge port open for each domain from the start of its certificate order to the end. Its lock guards only the
+// map and is never held while the firewall is waited for, so that no order, nor a caller holding the manager's lock, waits for another.
 type rounds struct {
 	mu      sync.Mutex
 	release map[string]func()
