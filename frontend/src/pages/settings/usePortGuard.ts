@@ -106,6 +106,8 @@ function rowsOf(status: GuardStatus): GuardRow[] {
     protected: c.protected,
     closed: c.closed,
   }));
+  // The server refuses a protected port whether or not a service lists it, so a closed one that no service lists is protected too.
+  const neverClosed = new Set(status.protected.map(portKey));
   for (const p of status.closed) {
     if (!out.some((r) => r.key === portKey(p))) {
       out.push({
@@ -114,7 +116,7 @@ function rowsOf(status: GuardStatus): GuardRow[] {
         label: '',
         viaFrontProxy: false,
         loopback: false,
-        protected: false,
+        protected: neverClosed.has(portKey(p)),
         closed: true,
       });
     }
