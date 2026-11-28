@@ -131,6 +131,47 @@ func TestKillStrayCaddyProcessesResolvesASymlinkedBinFolder(t *testing.T) {
 	}
 }
 
+// Both at once: a reinstall removed the binary of a leftover, and the bin folder is reached through a symlink,
+// so the missing file cannot be resolved and its folder has to be.
+func TestKillStrayCaddyProcessesResolvesASymlinkedBinFolderWhoseBinaryWasRemoved(t *testing.T) {
+	root := inFreshFolder(t)
+	installed := filepath.Join(root, "real", "naiveproxy", "caddy")
+	orphan := startFakeChildAt(t, installed, filepath.Join(root, "elsewhere"))
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := killStrayCaddyProcesses(filepath.Join(root, "bin", "naiveproxy", "caddy")); got != 1 {
+		t.Fatalf("killStrayCaddyProcesses killed %d processes, want the leftover that lost its binary", got)
+	}
+	if !orphan.exited(3 * time.Second) {
+		t.Error("a leftover whose binary was removed, through a symlinked bin folder, survived the sweep")
+	}
+}
+
+// The panel starts its other sidecars from its own folder too, and a process of the admin's may run there:
+// a caddy from the panel's folder is a leftover, anything else from it is not.
+func TestKillStrayCaddyProcessesSparesAnotherBinaryRunningFromThePanelFolder(t *testing.T) {
+	root := inFreshFolder(t)
+	ours := filepath.Join(root, "bin", "naiveproxy", "caddy")
+	orphan := startFakeChildAt(t, ours, filepath.Join(root, "elsewhere"))
+	neighbour := startFakeChildAt(t, filepath.Join(root, "bin", "tuic", "tuic-server"), root)
+
+	if got := killStrayCaddyProcesses(ours); got != 1 {
+		t.Fatalf("killStrayCaddyProcesses killed %d processes, want only the leftover Caddy", got)
+	}
+
+	if !orphan.exited(3 * time.Second) {
+		t.Error("the panel's own leftover Caddy survived the sweep")
+	}
+	if neighbour.exited(300 * time.Millisecond) {
+		t.Error("the sweep killed another sidecar that runs from the panel's folder")
+	}
+}
+
 // install.sh moves bin/ aside, deletes the panel folder and puts a fresh one back, so a leftover
 // then runs a binary under the removed backup folder, from a folder that was replaced.
 func TestKillStrayCaddyProcessesFindsALeftoverAfterAReinstall(t *testing.T) {
