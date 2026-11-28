@@ -57,7 +57,10 @@ that mode and keeps it renewed.
   another program (nginx, Apache, ...) holds it, the panel cannot tell: the order
   fails at Let's Encrypt with a message like `Invalid response from
   http://<domain>/.well-known/acme-challenge/...`, and the form points at the port.
-  Stop that program, or use **My own files**.
+  Stop that program, or use **My own files**. When `ufw` is the host firewall and
+  blocks the port, the panel lets it through for the length of each order, under
+  the switch described in [Port 80 and the
+  certificate](/docs/operations/reverse-proxy#port-80-and-the-certificate).
 - **Renewal about 30 days before the certificate ends**, checked every ten minutes.
   A renewed certificate restarts the inbound's Caddy, which cuts the tunnels open at
   that moment.
