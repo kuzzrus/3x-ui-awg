@@ -150,6 +150,7 @@ func (s *PortGuardService) Status() (PortGuardStatus, error) {
 	if err != nil {
 		return PortGuardStatus{}, err
 	}
+	markSSHAnswering(candidates)
 	out := PortGuardStatus{
 		Available:    portGuardAvailable(),
 		Closed:       nonNil(st.Closed),
@@ -272,4 +273,47 @@ func listensOnLoopbackOnly(listen string) bool {
 	}
 	ip := net.ParseIP(strings.Trim(listen, "[]"))
 	return ip != nil && ip.IsLoopback()
+}
+
+// sshVerdictKept is how long the answer of a probe for sshd on a port is kept: the page looks again every few seconds while a
+// change waits, and a probe is a connection to a service of the admin's.
+const sshVerdictKept = time.Minute
+
+type sshVerdict struct {
+	answers bool
+	at      time.Time
+}
+
+var (
+	sshVerdictsMu sync.Mutex
+	sshVerdicts   = map[portguard.Port]sshVerdict{}
+)
+
+// markSSHAnswering marks the candidates where sshd answers as protected, which sshd_config may not say, so that the page shows what Plan
+// would refuse. Loopback ports are not probed: the rules let loopback through, and a probe is a connection to a service of the admin's.
+func markSSHAnswering(candidates []PortGuardCandidate) {
+	var due []portguard.Port
+	sshVerdictsMu.Lock()
+	for _, c := range candidates {
+		if !c.Loopback && time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
+			due = append(due, c.Port)
+		}
+	}
+	sshVerdictsMu.Unlock()
+
+	var found []portguard.Port
+	if len(due) > 0 {
+		found = PortGuard().SSHAnswering(due)
+	}
+
+	sshVerdictsMu.Lock()
+	defer sshVerdictsMu.Unlock()
+	for _, p := range due {
+		sshVerdicts[p] = sshVerdict{answers: slices.Contains(found, p), at: time.Now()}
+	}
+	for i, c := range candidates {
+		if sshVerdicts[c.Port].answers {
+			candidates[i].Protected = true
+		}
+	}
 }
