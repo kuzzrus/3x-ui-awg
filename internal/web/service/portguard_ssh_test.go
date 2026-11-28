@@ -77,18 +77,15 @@ func TestPortGuardStatusMarksThePortWhereSSHAnswersAsProtected(t *testing.T) {
 	setupPortGuardTest(t)
 	sshPort, sshAsked, _ := greeter(t, sshBanner)
 	webPort, webAsked, _ := greeter(t, "HTTP/1.1 400 Bad Request\r\n\r\n")
-	loopPort, loopAsked, _ := greeter(t, sshBanner)
 	seedTCPInbound(t, "behind-an-ssh-port", "0.0.0.0", sshPort)
 	seedInboundConflict(t, "udp-of-the-same-number", "", sshPort, model.Hysteria, ``, `{}`)
 	seedTCPInbound(t, "web", "0.0.0.0", webPort)
-	seedTCPInbound(t, "loopback", "127.0.0.1", loopPort)
 
 	got := protectedPorts(t)
 	want := map[portguard.Port]bool{
-		{Number: sshPort, Proto: portguard.TCP}:  true,
-		{Number: sshPort, Proto: portguard.UDP}:  false,
-		{Number: webPort, Proto: portguard.TCP}:  false,
-		{Number: loopPort, Proto: portguard.TCP}: false,
+		{Number: sshPort, Proto: portguard.TCP}: true,
+		{Number: sshPort, Proto: portguard.UDP}: false,
+		{Number: webPort, Proto: portguard.TCP}: false,
 	}
 	for p, protected := range want {
 		if v, listed := got[p]; !listed || v != protected {
@@ -98,8 +95,15 @@ func TestPortGuardStatusMarksThePortWhereSSHAnswersAsProtected(t *testing.T) {
 	if sshAsked.Load() != 1 || webAsked.Load() != 1 {
 		t.Errorf("asked %d times on the port of sshd and %d on the port of the web service, want once each", sshAsked.Load(), webAsked.Load())
 	}
-	if n := loopAsked.Load(); n != 0 {
-		t.Errorf("a port that listens on loopback only was asked %d times, want none: the rules let loopback through", n)
+}
+
+// Plan probes a port by its number, whatever address its row listens on, so the page has to say what Plan will.
+func TestPortGuardStatusMarksARowOnLoopbackWhereSSHAnswers(t *testing.T) {
+	setupPortGuardTest(t)
+	port, _, _ := greeter(t, sshBanner)
+	seedTCPInbound(t, "loopback", "127.0.0.1", port)
+	if !protectedPorts(t)[portguard.Port{Number: port, Proto: portguard.TCP}] {
+		t.Error("a row that listens on loopback is offered as closable where sshd answers, which Plan refuses")
 	}
 }
 

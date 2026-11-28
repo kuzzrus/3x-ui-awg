@@ -290,12 +290,12 @@ var (
 )
 
 // markSSHAnswering marks the candidates where sshd answers as protected, which sshd_config may not say, so that the page shows what Plan
-// would refuse. Loopback ports are not probed: the rules let loopback through, and a probe is a connection to a service of the admin's.
+// would refuse. A row that listens on loopback is looked at too: Plan probes the port by its number, whatever the row says.
 func markSSHAnswering(candidates []PortGuardCandidate) {
 	var due []portguard.Port
 	sshVerdictsMu.Lock()
 	for _, c := range candidates {
-		if !c.Loopback && time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
+		if time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
 			due = append(due, c.Port)
 		}
 	}
