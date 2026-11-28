@@ -258,3 +258,93 @@ func TestACommandThatOutlivesItsContextIsLeftToFinishAndItsEndIsLogged(t *testin
 		t.Error("Running still says the command runs after it ended")
 	}
 }
+
+// A caller that stopped waiting still learns how its command ended, and while it is told the command still counts as running, so
+// that nothing starts a second one before the record of the first is written.
+func TestOnEndIsToldHowACommandThatOutlivedItsContextEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script   string
+		wantCode int
+	}{
+		"it failed":    {`echo done; echo 'E: dpkg was interrupted' >&2; exit 100`, 100},
+		"it succeeded": {`echo done; exit 0`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useDirect(t)
+			dir := t.TempDir()
+			ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			cancelOnceThere(ready, cancel)
+			cmdName := unique("apt-get upgrade")
+			type ending struct {
+				res             Result
+				err             error
+				runningAtTheEnd bool
+			}
+			ended := make(chan ending, 1)
+
+			_, err := Run(ctx, Spec{
+				Name: cmdName,
+				Argv: bash(waitForRelease+tc.script, ready, release),
+				OnEnd: func(res Result, err error) {
+					ended <- ending{res: res, err: err, runningAtTheEnd: Running(cmdName)}
+				},
+			})
+
+			var detached *DetachedError
+			if !errors.As(err, &detached) {
+				t.Fatalf("Run error = %v, want a DetachedError", err)
+			}
+			select {
+			case <-ended:
+				t.Fatal("OnEnd was called before the command ended")
+			default:
+			}
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var got ending
+			select {
+			case got = <-ended:
+			case <-time.After(10 * time.Second):
+				t.Fatal("OnEnd was never called")
+			}
+			if !strings.Contains(string(got.res.Stdout), "done") {
+				t.Errorf("the output given to OnEnd = %q, want what the command printed", got.res.Stdout)
+			}
+			if !got.runningAtTheEnd {
+				t.Error("the command did not count as running while OnEnd was told how it ended")
+			}
+			var exit *ExitError
+			switch {
+			case tc.wantCode == 0 && got.err != nil:
+				t.Errorf("the error given to OnEnd = %v, want none for a command that succeeded", got.err)
+			case tc.wantCode != 0 && (!errors.As(got.err, &exit) || exit.Code != tc.wantCode || !strings.Contains(exit.Stderr, "E: dpkg was interrupted")):
+				t.Errorf("the error given to OnEnd = %v, want an exit status %d with the end of its error output", got.err, tc.wantCode)
+			}
+			waitFor(t, 5*time.Second, "the command to stop counting as running", func() bool { return !Running(cmdName) })
+		})
+	}
+}
+
+// A command that ends while Run waits has its outcome returned, and nothing is told twice.
+func TestOnEndIsNotCalledForACommandThatEndedWhileRunWaited(t *testing.T) {
+	useDirect(t)
+	called := make(chan struct{}, 1)
+
+	res, err := Run(context.Background(), Spec{
+		Name:  unique("echo"),
+		Argv:  bash(`echo quick`),
+		OnEnd: func(Result, error) { called <- struct{}{} },
+	})
+
+	if err != nil || !strings.Contains(string(res.Stdout), "quick") {
+		t.Fatalf("Run = %q, %v, want the output and no error", res.Stdout, err)
+	}
+	select {
+	case <-called:
+		t.Fatal("OnEnd was called for a command that Run waited for")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
