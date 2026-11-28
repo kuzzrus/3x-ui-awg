@@ -63,6 +63,9 @@ type Spec struct {
 	StopOnCancel bool
 	// MaxRuntime caps how long a unit may run; zero means two hours.
 	MaxRuntime time.Duration
+	// OnEnd is told how the command ended when its caller had stopped waiting for it, which Run said by a DetachedError; a command
+	// that ends while Run waits has its outcome returned instead. It runs before the command is counted as gone, and must not block.
+	OnEnd func(Result, error)
 }
 
 // Result is what a command that ended wrote.
@@ -339,10 +342,14 @@ func (r *run) watch(l launcher) {
 }
 
 func (r *run) report(l launcher) {
-	if _, err := r.collect(); err != nil {
+	res, err := r.collect()
+	if err != nil {
 		logger.Warningf("hostaction: %v (it ended after the panel had stopped waiting for it)", err)
 	} else {
 		logger.Infof("hostaction: %s finished after the panel had stopped waiting for it", r.spec.Name)
+	}
+	if r.spec.OnEnd != nil {
+		r.spec.OnEnd(res, err)
 	}
 	r.finish(l)
 }

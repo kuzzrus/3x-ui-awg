@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,13 +187,76 @@ func TestARunThatOutlivesTheWaitIsLeftToFinishAndNoSecondRunStartsBesideIt(t *te
 	if _, err := os.Stat(filepath.Join(dir, "finished")); err != nil {
 		t.Error("the run never finished: it was stopped when the panel stopped waiting for it")
 	}
-	if status := GetRunStatus(); status.State != RunFailed || !strings.Contains(status.Tail, "the panel log says how it ended") {
-		t.Errorf("after the run ended it is recorded as %q with %q, want a failure that sends to the panel log", status.State, status.Tail)
+	// A run that went on and succeeded is recorded as a success with what it printed, not as one nobody can say anything of.
+	status := GetRunStatus()
+	if status.State != RunSuccess || status.EndedAt == 0 || !strings.Contains(status.Tail, "Starting unattended upgrades script") {
+		t.Errorf("after the run ended it is recorded as %q (ended at %d) with %q, want a success with its output", status.State, status.EndedAt, status.Tail)
+	}
+	if log, _ := os.ReadFile(LogPath()); !strings.Contains(string(log), "Starting unattended upgrades script") {
+		t.Errorf("the log of the run is %q, want what the run printed, not the note that it was left to finish", log)
 	}
 	if _, err := RunNow(); err != nil {
 		t.Fatalf("RunNow after the run ended: %v", err)
 	}
 	waitForRun(t)
+}
+
+// The same, for a run that fails after the panel stopped waiting: a failure with its output and exit status.
+func TestARunThatOutlivesTheWaitAndFailsLaterIsRecordedAsFailedWithItsOutput(t *testing.T) {
+	dir := withFakeApt(t)
+	leave(t, dir, "stall", "")
+	leave(t, dir, "exit-status", "3")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for range 500 {
+			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+
+	execute(ctx, "run-1", time.Now().Add(-2*time.Minute).Unix())
+	leave(t, dir, "release", "")
+	waitForRunToEnd(t)
+
+	status := GetRunStatus()
+	if status.State != RunFailed || !strings.Contains(status.Tail, "Starting unattended upgrades script") || !strings.Contains(status.Tail, "exit status 3") {
+		t.Errorf("the run ended as %q with %q, want a failure with its output and its exit status", status.State, status.Tail)
+	}
+}
+
+// A run that ends in the very instant the panel stops waiting for it must not be recorded as one that goes on: its own record of
+// how it ended may come first, and the note that it was left to finish must not take its place.
+func TestARunThatEndsAsThePanelStopsWaitingIsNeverLeftRecordedAsGoingOn(t *testing.T) {
+	dir := withFakeApt(t)
+	leave(t, dir, "stall", "")
+	for i := range 25 {
+		for _, name := range []string{"ready", "release", "finished"} {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			for range 500 {
+				if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+			leave(t, dir, "release", "")
+		}()
+
+		execute(ctx, "run-"+strconv.Itoa(i), time.Now().Add(-2*time.Minute).Unix())
+		waitForRunToEnd(t)
+
+		if status := GetRunStatus(); status.State != RunSuccess {
+			t.Fatalf("round %d: the run ended as %q with %q, want a success whichever of its end and the end of the wait came first", i, status.State, status.Tail)
+		}
+		cancel()
+	}
 }
 
 // No test can reproduce the sandbox, but its way out can be seen: apt-get, the settings files and the run itself all go

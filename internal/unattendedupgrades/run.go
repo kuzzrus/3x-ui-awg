@@ -74,14 +74,36 @@ func execute(parent context.Context, runID string, startedAt int64) {
 	ctx, cancel := context.WithTimeout(parent, runTimeout)
 	defer cancel()
 
+	// A run that outlives the wait ends later, and then says how: its record must not stay one that nobody can read.
+	var mu sync.Mutex
+	endedLater := false
+
 	// -v: enough output for the panel's log view without --debug's volume; never --dry-run, RunNow means run it.
 	// The shell merges stderr into stdout, so the log keeps both in the order they were written.
 	res, runErr := hostaction.Run(ctx, hostaction.Spec{
 		Name: runName,
 		Argv: []string{"sh", "-c", "exec unattended-upgrade -v 2>&1"},
 		Env:  noninteractiveEnv,
+		OnEnd: func(res hostaction.Result, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			endedLater = true
+			recordRun(runID, startedAt, res, err)
+		},
 	})
 
+	// A run that ended in the instant between the wait and this line has said how it ended already.
+	mu.Lock()
+	defer mu.Unlock()
+	var detached *hostaction.DetachedError
+	if endedLater && errors.As(runErr, &detached) {
+		return
+	}
+	recordRun(runID, startedAt, res, runErr)
+}
+
+// recordRun writes how a run ended, with what it printed, or that it goes on when the panel stopped waiting for it.
+func recordRun(runID string, startedAt int64, res hostaction.Result, runErr error) {
 	out := string(res.Stdout)
 	status := RunStatus{
 		RunID:     runID,
@@ -92,7 +114,7 @@ func execute(parent context.Context, runID string, startedAt int64) {
 	var detached *hostaction.DetachedError
 	switch {
 	case errors.As(runErr, &detached):
-		// The record says the run goes on, until GetRunStatus finds that nothing runs any more.
+		// The record says the run goes on, until it says how it ended, or GetRunStatus finds that nothing runs any more.
 		status.State, status.EndedAt = RunRunning, 0
 		out = fmt.Sprintf("The panel stopped waiting after %s and left the run to finish, as stopping apt halfway can leave dpkg unfinished. How it ends is in the panel log.", runTimeout)
 	case runErr != nil:
