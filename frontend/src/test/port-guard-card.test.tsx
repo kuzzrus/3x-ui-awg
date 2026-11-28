@@ -667,6 +667,41 @@ describe('PortGuardCard, clocks and failures', () => {
     );
   });
 
+  it('does not tick an always-open port that is closed, and the next Apply opens it', async () => {
+    const { post } = serve(status({ closed: [{ port: 443, proto: 'tcp' }] }), {
+      '/apply': status(),
+    });
+    renderWithProviders(<PortGuardCard />);
+    await screen.findByText('8443/tcp');
+
+    const box = screen.getByLabelText('Close 443/tcp') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(true);
+    const apply = screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+
+    await waitFor(() => expect(postsTo(post, '/apply')).toHaveLength(1));
+    expect(postsTo(post, '/apply')[0][1]).toEqual({ ports: [] });
+  });
+
+  it('keeps an always-open port that is closed out of the rules it loads again', async () => {
+    const closed = [
+      { port: 443, proto: 'tcp' as const },
+      { port: 8443, proto: 'tcp' as const },
+    ];
+    const { post } = serve(status({ closed, rulesMissing: true }), {
+      '/apply': status({ closed: [{ port: 8443, proto: 'tcp' }] }),
+    });
+    renderWithProviders(<PortGuardCard />);
+    await screen.findByText('8443/tcp');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load the rules again' }));
+
+    await waitFor(() => expect(postsTo(post, '/apply')).toHaveLength(1));
+    expect(postsTo(post, '/apply')[0][1]).toEqual({ ports: [{ port: 8443, proto: 'tcp' }] });
+  });
+
   it('does not warn about rules when they are in the kernel', async () => {
     serve(status({ closed: [{ port: 8443, proto: 'tcp' }], rulesMissing: false }));
     renderWithProviders(<PortGuardCard />);

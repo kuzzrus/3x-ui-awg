@@ -131,17 +131,24 @@ export function usePortGuard() {
   });
   const status = query.data ?? null;
 
+  const rows = useMemo(() => (status ? rowsOf(status) : []), [status]);
+  const alwaysOpen = useMemo(
+    () => new Set(rows.filter((r) => r.protected).map((r) => r.key)),
+    [rows],
+  );
+
   // The admin's edit of the selection, kept with the closed set it was made against: when the server's set moves (a rollback by
   // the timer, say) the edit is stale and the selection is the truth again.
   const closedKey = status ? status.closed.map(portKey).sort().join(',') : '';
   const [edit, setEdit] = useState<{ base: string; keys: Set<string> } | null>(null);
-  const selected = useMemo(
-    () =>
-      edit && edit.base === closedKey ? edit.keys : new Set(status?.closed.map(portKey) ?? []),
-    [edit, closedKey, status],
-  );
+  // An always-open port is never in the selection, as the server refuses a request that carries one: when one is closed anyway
+  // (sshd moved onto it, say) it is unticked, and the next Apply opens it.
+  const selected = useMemo(() => {
+    const chosen =
+      edit && edit.base === closedKey ? edit.keys : new Set(status?.closed.map(portKey) ?? []);
+    return new Set([...chosen].filter((key) => !alwaysOpen.has(key)));
+  }, [edit, closedKey, status, alwaysOpen]);
 
-  const rows = useMemo(() => (status ? rowsOf(status) : []), [status]);
   const desired = useMemo<GuardPort[]>(
     () => rows.filter((r) => selected.has(r.key)).map((r) => ({ port: r.port, proto: r.proto })),
     [rows, selected],
@@ -219,8 +226,9 @@ export function usePortGuard() {
     toggle,
     preview: () => previewMutation.mutate(),
     apply: () => run('/apply', { ports: desired }),
-    // The same ports that are closed, so that the rules the kernel lost are put in again.
-    reload: () => run('/apply', { ports: status?.closed ?? [] }),
+    // The same ports that are closed, so that the rules the kernel lost are put in again, less any that is always open.
+    reload: () =>
+      run('/apply', { ports: (status?.closed ?? []).filter((p) => !alwaysOpen.has(portKey(p))) }),
     confirm: () => run('/confirm'),
     rollback: () => run('/rollback'),
     closePlan: () => setPlan(null),
