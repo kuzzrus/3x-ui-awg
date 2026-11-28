@@ -110,6 +110,20 @@ func (m *Manager) Protected() []Port {
 	return slices.Clone(m.protected())
 }
 
+// SSHAnswering returns the TCP ports of ports where sshd answers, which Plan would refuse to close, so that a page can say so before
+// the admin asks. A port that is protected anyway is not probed, and so not named.
+func (m *Manager) SSHAnswering(ports []Port) []Port {
+	candidates := sortedUnique(ports)
+	found := m.sshAnswering(candidates, m.Protected())
+	var out []Port
+	for _, p := range candidates {
+		if found[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // State returns what is closed and what waits to be confirmed.
 func (m *Manager) State() (State, error) {
 	m.mu.Lock()

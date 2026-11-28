@@ -98,9 +98,12 @@ closes a port that was open waits for your confirmation:
    back by itself. Opening ports never needs a confirmation.
 
 The SSH ports (read from `sshd_config` and the files it includes, and any port
-where sshd answers) and `443/tcp` cannot be closed. If a closed port ever cuts
-you off, run `x-ui setting -openClosedPorts` as root over SSH: it forgets the
-closed ports and removes the rules without needing the panel.
+where sshd answers) and `443/tcp` cannot be closed. The page tags them **Always
+open** and does not let you tick them. It looks for sshd on a port at most once a
+minute, and not on a port that is closed already, which stays tickable so that
+you can open it. If a closed port ever cuts you off, run
+`x-ui setting -openClosedPorts` as root over SSH: it forgets the closed ports and
+removes the rules without needing the panel.
 
 The page also shows the firewall the host has apart from this guard: `ufw` or
 `firewalld` when one is loaded, and what the rules do with an incoming packet

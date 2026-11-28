@@ -38,6 +38,8 @@ func setupPortGuardTest(t *testing.T, protected ...portguard.Port) (*memPortGuar
 	SetPortGuard(portguard.New(store, fw, func() []portguard.Port { return protected }))
 	t.Cleanup(func() { SetPortGuard(nil) })
 	stubHost(t)
+	forgetSSHVerdicts()
+	t.Cleanup(forgetSSHVerdicts)
 	return store, fw
 }
 

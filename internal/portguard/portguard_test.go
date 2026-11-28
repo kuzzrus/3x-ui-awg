@@ -550,6 +550,32 @@ func TestPlanDoesNotProbeWhatIsRefusedAlready(t *testing.T) {
 	}
 }
 
+func TestSSHAnsweringNamesTheTCPPortsWhereSSHAnswers(t *testing.T) {
+	r := newGuardRig()
+	r.sshOn[Port{9022, TCP}] = true
+	r.sshOn[Port{2222, TCP}] = true
+	r.sshOn[Port{2222, UDP}] = true
+	got := r.m.SSHAnswering([]Port{{9022, TCP}, {2222, UDP}, {8443, TCP}, {2222, TCP}, {9022, TCP}})
+	if want := []Port{{2222, TCP}, {9022, TCP}}; !slices.Equal(got, want) {
+		t.Errorf("SSHAnswering = %v, want %v: sorted, each once, and 2222/udp is not where sshd answers", got, want)
+	}
+	slices.SortFunc(r.probed, func(a, b Port) int { return a.Number - b.Number })
+	if want := ports(TCP, 2222, 8443, 9022); !slices.Equal(r.probed, want) {
+		t.Errorf("probed %v, want %v: each TCP port once", r.probed, want)
+	}
+}
+
+func TestSSHAnsweringLeavesOutAProtectedPort(t *testing.T) {
+	r := newGuardRig(Port{22, TCP})
+	r.sshOn[Port{22, TCP}] = true
+	if got := r.m.SSHAnswering(ports(TCP, 22)); len(got) != 0 {
+		t.Errorf("SSHAnswering = %v, want nothing: the page knows a protected port already", got)
+	}
+	if len(r.probed) != 0 {
+		t.Errorf("probed %v, want nothing", r.probed)
+	}
+}
+
 // A port that takes its time to answer must not make the others wait for it.
 func TestPlanProbesThePortsSideBySide(t *testing.T) {
 	r := newGuardRig()
