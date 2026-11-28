@@ -55,7 +55,10 @@ the panel for the length of each attempt: the first one, and every renewal. When
 `ufw` is the host firewall and blocks port 80, **Open port 80 in ufw while the
 certificate is obtained** (on by default, in the same tab) lets the panel add a
 rule for it when an attempt starts and take it out when the attempt ends,
-whether it succeeded or not.
+whether it succeeded or not. The same switch covers the automatic certificates
+of [NaiveProxy](/docs/config/naiveproxy) inbounds, which the panel orders
+itself: each order opens port 80 the same way, and orders that overlap share one
+rule, which the last of them takes out.
 
 - Only `ufw` is handled. With `firewalld`, a plain `nftables` or `iptables`
   ruleset, or no firewall, the panel changes nothing: open port 80 yourself.

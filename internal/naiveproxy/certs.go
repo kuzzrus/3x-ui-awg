@@ -118,6 +118,10 @@ type certManager struct {
 	byDomain sync.Map // domain -> *certmagic.Config
 	actMu    sync.Mutex
 	activity map[string]certActivity
+
+	// firewall is asked for the firewall at each order, so that one that is set later still counts; nil leaves it alone.
+	firewall func() PortOpener
+	holes    rounds
 }
 
 func newCertManager(dir string) *certManager {
@@ -179,11 +183,15 @@ func (m *certManager) onEvent(_ context.Context, event string, data map[string]a
 	switch event {
 	case "cert_obtaining":
 		m.setActivity(domain, certActivity{state: CertStateObtaining})
+		// Port 80 is let through the firewall until the order ends, however it ends.
+		m.beginHole(domain)
 		logger.Infof("naiveproxy: ordering a certificate for %s", domain)
 	case "cert_obtained":
+		m.holes.end(domain)
 		m.setActivity(domain, certActivity{state: CertStateObtained})
 		logger.Infof("naiveproxy: certificate for %s is ready", domain)
 	case "cert_failed":
+		m.holes.end(domain)
 		msg := "unknown error"
 		if err, ok := data["error"].(error); ok {
 			msg = err.Error()
@@ -196,6 +204,13 @@ func (m *certManager) onEvent(_ context.Context, event string, data map[string]a
 		logger.Warningf("naiveproxy: ordering the certificate for %s failed: %s", domain, msg)
 	}
 	return nil
+}
+
+// beginHole lets port 80 through for the order of domain, when the manager was given a firewall.
+func (m *certManager) beginHole(domain string) {
+	if m.firewall != nil {
+		m.holes.begin(m.firewall(), domain)
+	}
 }
 
 func (m *certManager) setActivity(domain string, a certActivity) {
@@ -254,6 +269,7 @@ func (m *certManager) stopLocked(domain string) {
 		delete(m.managed, domain)
 	}
 	m.byDomain.Delete(domain)
+	m.holes.endAsync(domain)
 	m.actMu.Lock()
 	delete(m.activity, domain)
 	m.actMu.Unlock()
@@ -366,7 +382,7 @@ func (m *Manager) SyncCerts(reqs []CertRequest) {
 			m.mu.Unlock()
 			return
 		}
-		m.certs = newCertManager(certStorageDir())
+		m.certs = m.newCerts(certStorageDir())
 	}
 	cm := m.certs
 	m.mu.Unlock()

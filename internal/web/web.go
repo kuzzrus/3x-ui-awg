@@ -613,6 +613,9 @@ func (s *Server) start(restartXray bool, startTgBot bool) (err error) {
 	// proxy that cannot come up must not stop the panel itself from starting.
 	(&integration.FrontProxyService{}).AutoStart()
 
+	// NaiveProxy orders its own certificates, which port 80 has to reach as well, under the same switch.
+	(&integration.NaiveProxyService{}).WireCertFirewall()
+
 	// The kernel forgets the closed ports at a reboot, so put them back (or roll back a change nobody confirmed).
 	service.PortGuard().Restore(context.Background())
 

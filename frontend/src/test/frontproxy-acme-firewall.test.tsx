@@ -47,12 +47,14 @@ describe('FrontProxyTab port 80 switch', () => {
     expect(updateSetting).toHaveBeenLastCalledWith({ frontProxyAcmeFirewall: to });
   });
 
-  it('is not offered for a certificate that the admin keeps', async () => {
+  // NaiveProxy orders its own certificates under the same switch, whatever the certificate of the reverse proxy is.
+  it('is offered for a certificate that the admin keeps too', async () => {
     quietServer();
     const setting = new AllSetting({ frontProxyCertMode: 'manual', frontProxyAcmeFirewall: true });
     renderWithProviders(<FrontProxyTab allSetting={setting} updateSetting={vi.fn()} />);
 
     await screen.findByText(/certificate files/i);
-    expect(screen.queryByRole('switch', { name: LABEL })).toBeNull();
+    const toggle = screen.getByRole('switch', { name: LABEL });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
   });
 });

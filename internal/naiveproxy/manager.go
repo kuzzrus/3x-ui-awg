@@ -54,6 +54,9 @@ type Manager struct {
 	failing map[int]string
 	// certs orders the certificates of CertAuto inbounds; the first SyncCerts creates it.
 	certs *certManager
+	// certFirewall lets port 80 through for the orders of those certificates; fwMu guards it, since CertMagic's goroutines read it.
+	fwMu         sync.Mutex
+	certFirewall PortOpener
 }
 
 var (

@@ -126,3 +126,12 @@ func (s *NaiveProxyService) RetryCert(inboundId int) error {
 	}
 	return errors.New("no such NaiveProxy inbound")
 }
+
+// WireCertFirewall gives the NaiveProxy manager the firewall that lets port 80 through while one of its certificates is ordered,
+// under the same switch as the reverse proxy's.
+func (s *NaiveProxyService) WireCertFirewall() {
+	giveCertFirewall(acmeFirewall{enabled: s.GetFrontProxyAcmeFirewall})
+}
+
+// giveCertFirewall hands the firewall to the NaiveProxy manager; a test puts its own in its place.
+var giveCertFirewall = func(f naiveproxy.PortOpener) { naiveproxy.GetManager().SetCertFirewall(f) }

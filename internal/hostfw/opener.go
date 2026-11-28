@@ -36,7 +36,7 @@ type Opener struct {
 
 	// mu is held through every change, so that the timer, a release and a sweep never meet in the middle of one.
 	mu   sync.Mutex
-	held map[int]*time.Timer
+	held map[int]*hold
 	// swept is when the sweep last tried a port, so that a delete that keeps failing is not tried, and logged, every few seconds.
 	swept map[int]time.Time
 }
@@ -50,7 +50,7 @@ func NewOpener(exec Exec) *Opener {
 		lookup: func() (string, error) { return LookPath("ufw") },
 		now:    time.Now,
 		window: DefaultWindow,
-		held:   map[int]*time.Timer{},
+		held:   map[int]*hold{},
 		swept:  map[int]time.Time{},
 	}
 }
@@ -68,14 +68,15 @@ func (o *Opener) anyLive(due []int64) bool {
 	return slices.ContainsFunc(due, func(at int64) bool { return !o.pastDue(at) })
 }
 
-// Open lets tcp port through when ufw is the host's firewall and holds no rule of the admin's for it, and returns the func that
-// takes the hole out again, never nil. The error is for the log, not a reason to stop; a rule that a round of long ago left is taken over.
+// Open lets tcp port through when ufw is the host's firewall and holds no rule of the admin's for it, and returns the func that ends
+// this round's need of the hole, never nil; rounds that overlap share it, and the last takes it out. The error is for the log.
 func (o *Opener) Open(ctx context.Context, port int) (func(), error) {
 	nothing := func() {}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if _, held := o.held[port]; held {
-		return nothing, nil
+	if h, held := o.held[port]; held {
+		h.users++
+		return o.releaser(port, h), nil
 	}
 	if !slices.Contains(o.detect(ctx).Managers, UFW) {
 		return nothing, nil
@@ -100,11 +101,10 @@ func (o *Opener) Open(ctx context.Context, port int) (func(), error) {
 			return nothing, err
 		}
 	}
-	o.held[port] = time.AfterFunc(o.window, func() {
-		logger.Warningf("hostfw: %s was still let through after %s, taking it out", tcp(port), o.window)
-		o.closePort(port)
-	})
-	return func() { o.closePort(port) }, nil
+	h := &hold{users: 1}
+	h.timer = time.AfterFunc(o.window, func() { o.expire(port, h) })
+	o.held[port] = h
+	return o.releaser(port, h), nil
 }
 
 func (o *Opener) add(ctx context.Context, port int) error {
@@ -127,15 +127,46 @@ func (o *Opener) add(ctx context.Context, port int) error {
 	return nil
 }
 
-// closePort takes the hole out, once: a release that comes after the timer, or the timer after a release, finds nothing held.
-func (o *Opener) closePort(port int) {
+// hold is the rule that the panel keeps for a port and the number of rounds that need it, so that rounds which overlap share one
+// rule and the last of them takes it out.
+type hold struct {
+	timer *time.Timer
+	users int
+}
+
+// releaser is the func that one round calls when it is done; calling it again counts for nothing.
+func (o *Opener) releaser(port int, h *hold) func() {
+	var once sync.Once
+	return func() { once.Do(func() { o.leave(port, h) }) }
+}
+
+// leave counts a round out, and takes the rule out when it was the last. A hold that the window closed is not counted again.
+func (o *Opener) leave(port int, h *hold) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	timer, held := o.held[port]
-	if !held {
+	if o.held[port] != h {
 		return
 	}
-	timer.Stop()
+	h.users--
+	if h.users > 0 {
+		return
+	}
+	o.closeLocked(port, h)
+}
+
+// expire takes the rule out when the window is up, whatever the rounds that still hold it.
+func (o *Opener) expire(port int, h *hold) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.held[port] != h {
+		return
+	}
+	logger.Warningf("hostfw: %s was still let through after %s, taking it out", tcp(port), o.window)
+	o.closeLocked(port, h)
+}
+
+func (o *Opener) closeLocked(port int, h *hold) {
+	h.timer.Stop()
 	delete(o.held, port)
 	ctx, cancel := context.WithTimeout(context.Background(), changeTimeout)
 	defer cancel()

@@ -516,3 +516,94 @@ func TestOpenWhileHeldDoesNotAddAgainEvenIfTheRuleWasTakenOut(t *testing.T) {
 	}
 	first()
 }
+
+// Rounds that overlap, such as the certificates of two domains ordered at once, share the one rule, and the last of them takes it out.
+func TestRoundsThatOverlapShareOneRuleAndTheLastTakesItOut(t *testing.T) {
+	for name, order := range map[string][2]int{"the first one first": {0, 1}, "the second one first": {1, 0}} {
+		t.Run(name, func(t *testing.T) {
+			host := newFakeUFW()
+			o := host.opener()
+			releases := make([]func(), 2)
+			for i := range releases {
+				release, err := o.Open(context.Background(), 80)
+				if err != nil {
+					t.Fatalf("Open %d: %v", i, err)
+				}
+				releases[i] = release
+			}
+			if got := host.called(); !slices.Equal(got, []string{addCall}) {
+				t.Fatalf("commands after two Opens = %q, want one add", got)
+			}
+			releases[order[0]]()
+			if n := host.count("delete"); n != 0 {
+				t.Fatalf("the rule was taken out while a round still needed it: %q", host.called())
+			}
+			releases[order[1]]()
+			if got := host.called(); !slices.Equal(got, []string{addCall, deleteCall}) {
+				t.Fatalf("commands = %q, want the add and one delete, by the last round", got)
+			}
+		})
+	}
+}
+
+func TestAReleaseThatIsCalledTwiceCountsOnce(t *testing.T) {
+	host := newFakeUFW()
+	o := host.opener()
+	first, _ := o.Open(context.Background(), 80)
+	second, _ := o.Open(context.Background(), 80)
+	first()
+	first()
+	if host.count("delete") != 0 {
+		t.Fatalf("a round that was counted out twice took the rule from the other: %q", host.called())
+	}
+	second()
+	if host.count("delete") != 1 {
+		t.Fatalf("commands = %q, want the delete once the last round was out", host.called())
+	}
+}
+
+func TestARoundThatJoinsDoesNotAskTheFirewallAgain(t *testing.T) {
+	host := newFakeUFW()
+	o := host.opener()
+	asked := 0
+	detect := o.detect
+	o.detect = func(ctx context.Context) Status { asked++; return detect(ctx) }
+	first, _ := o.Open(context.Background(), 80)
+	second, _ := o.Open(context.Background(), 80)
+	first()
+	second()
+	if asked != 1 {
+		t.Fatalf("the firewall was asked %d times for two rounds that overlap, want once", asked)
+	}
+}
+
+// The window ends the rule for every round, and a round that comes after that begins a rule of its own.
+func TestTheWindowTakesTheRuleOutFromEveryRoundAndTheNextOneStartsAgain(t *testing.T) {
+	host := newFakeUFW()
+	o := host.opener()
+	o.window = 30 * time.Millisecond
+	first, _ := o.Open(context.Background(), 80)
+	second, _ := o.Open(context.Background(), 80)
+	deadline := time.Now().Add(5 * time.Second)
+	for host.count("delete") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the rule was still there long after its window")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	o.window = time.Minute
+	third, err := o.Open(context.Background(), 80)
+	if err != nil || host.count("ufw allow 80/tcp |") != 2 {
+		t.Fatalf("error %v, %d adds, want a rule of its own for the round that came after the window", err, host.count("ufw allow 80/tcp |"))
+	}
+	// The two rounds of the hold that the window closed end now, when a round of the next hold is on: they must not count against it.
+	first()
+	second()
+	if n := host.count("delete"); n != 1 {
+		t.Fatalf("%d deletes, want the window's alone: the rounds of the old hold took the new round's rule away", n)
+	}
+	third()
+	if host.count("delete") != 2 {
+		t.Fatalf("commands = %q, want the new round's rule taken out when it was done", host.called())
+	}
+}

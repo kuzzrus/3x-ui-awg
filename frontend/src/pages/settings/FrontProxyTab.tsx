@@ -465,16 +465,6 @@ export default function FrontProxyTab({ allSetting, updateSetting }: FrontProxyT
               onChange={(e) => updateSetting({ frontProxyEmail: e.target.value })}
             />
           </SettingListItem>
-          <SettingListItem
-            paddings="small"
-            title={t('pages.settings.frontProxy.acmeFirewall')}
-            description={t('pages.settings.frontProxy.acmeFirewallDesc')}
-          >
-            <Switch
-              checked={allSetting.frontProxyAcmeFirewall}
-              onChange={(v) => updateSetting({ frontProxyAcmeFirewall: v })}
-            />
-          </SettingListItem>
         </>
       ) : (
         <Alert
@@ -484,6 +474,17 @@ export default function FrontProxyTab({ allSetting, updateSetting }: FrontProxyT
           description={t('pages.settings.frontProxy.certManualHint')}
         />
       )}
+
+      <SettingListItem
+        paddings="small"
+        title={t('pages.settings.frontProxy.acmeFirewall')}
+        description={t('pages.settings.frontProxy.acmeFirewallDesc')}
+      >
+        <Switch
+          checked={allSetting.frontProxyAcmeFirewall}
+          onChange={(v) => updateSetting({ frontProxyAcmeFirewall: v })}
+        />
+      </SettingListItem>
 
       {status?.cert && status.cert.state !== '' && (
         <SettingListItem
