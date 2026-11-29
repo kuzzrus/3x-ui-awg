@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
 import {
+  hasLoopbackInboundTag,
   isBalancerLoopbackTag,
   loopbackTagFor,
   balancerTagFromLoopback,
@@ -78,6 +79,26 @@ describe('loopback tag helpers', () => {
   it('builds a loopback tag that round-trips back to the balancer tag', () => {
     expect(loopbackTagFor('cluster-a')).toBe('_bl_cluster-a');
     expect(balancerTagFromLoopback(loopbackTagFor('cluster-a'))).toBe('cluster-a');
+  });
+});
+
+describe('hasLoopbackInboundTag', () => {
+  const cases: Array<{ name: string; inboundTag: unknown; has: boolean }> = [
+    { name: 'a list with a loopback tag', inboundTag: ['in-1', '_bl_main'], has: true },
+    { name: 'a list without one', inboundTag: ['in-1', 'main'], has: false },
+    { name: 'text that is a loopback tag', inboundTag: '_bl_main', has: true },
+    {
+      name: 'text that names a loopback tag after another',
+      inboundTag: 'in-1, _bl_main',
+      has: true,
+    },
+    { name: 'text without one', inboundTag: 'in-1, main', has: false },
+    { name: 'no tag at all', inboundTag: undefined, has: false },
+    { name: 'an empty list', inboundTag: [], has: false },
+  ];
+
+  it.each(cases)('says $has for $name', ({ inboundTag, has }) => {
+    expect(hasLoopbackInboundTag(inboundTag)).toBe(has);
   });
 });
 

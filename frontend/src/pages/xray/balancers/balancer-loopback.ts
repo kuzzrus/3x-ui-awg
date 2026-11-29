@@ -1,9 +1,15 @@
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
+import { arrJoin, csv } from '../routing/helpers';
 
 const LOOPBACK_PREFIX = '_bl_';
 
 export function isBalancerLoopbackTag(tag: string): boolean {
   return tag.startsWith(LOOPBACK_PREFIX);
+}
+
+// The routing tab hides a rule whose inboundTag names a loopback, as a list or as the text ("a, b") that Xray also takes.
+export function hasLoopbackInboundTag(inboundTag: unknown): boolean {
+  return csv(arrJoin(inboundTag)).some(isBalancerLoopbackTag);
 }
 
 export function loopbackTagFor(targetBalancerTag: string): string {

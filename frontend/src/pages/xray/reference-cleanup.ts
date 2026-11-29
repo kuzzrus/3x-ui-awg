@@ -3,7 +3,7 @@ import type { BalancerObject, RuleObject } from '@/schemas/routing';
 import { NODES_SELECTOR, syncObservatories } from './balancers/balancer-helpers';
 import {
   balancerTagFromLoopback,
-  isBalancerLoopbackTag,
+  hasLoopbackInboundTag,
   removeBalancerLoopback,
 } from './balancers/balancer-loopback';
 
@@ -72,10 +72,8 @@ function balancerTagAt(tt: XraySettingsValue, index: number): string {
 }
 
 // The rule that a loopback fallback makes is the panel's own: the routing tab hides it, and it goes with the loopback.
-const isLoopbackRule = (rule: RuleObject | undefined): boolean => {
-  const inbound = rule?.inboundTag;
-  return Array.isArray(inbound) && inbound.some(isBalancerLoopbackTag);
-};
+const isLoopbackRule = (rule: RuleObject | undefined): boolean =>
+  hasLoopbackInboundTag(rule?.inboundTag);
 
 // A rule without a ruleTag is numbered as the routing tab numbers it, among the rules that it shows.
 function ruleLabel(rule: RuleObject, rules: RuleObject[], index: number): string {

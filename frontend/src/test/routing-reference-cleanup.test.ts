@@ -653,6 +653,26 @@ describe('balancer deletion', () => {
     applyBalancerDeletion(tt, 0);
     expect(tt.routing!.rules).toEqual([]);
   });
+
+  // An imported or hand-edited template may hold the tag as text, which Xray takes and the routing tab hides.
+  it.each(['_bl_b1', 'x, _bl_b1'])(
+    'does not list a loopback rule whose inbound tag is the text "%s"',
+    (inboundTag) => {
+      const tt = tpl({
+        outbounds: [{ tag: 'a' }, loopbackOutbound('b1')],
+        routing: {
+          rules: [
+            { type: 'field', inboundTag, balancerTag: 'b1' },
+            { type: 'field', domain: ['x.example'], balancerTag: 'b1' },
+          ],
+          balancers: [{ tag: 'b1', selector: ['a'] }],
+        },
+      });
+      expect(planBalancerDeletion(tt, 0).rules).toEqual([
+        { index: 1, label: '#1', fate: 'removed' },
+      ]);
+    },
+  );
 });
 
 describe('an outbound deletion that cascade-removes a balancer another one falls back to', () => {
