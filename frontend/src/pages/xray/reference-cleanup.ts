@@ -71,9 +71,16 @@ function balancerTagAt(tt: XraySettingsValue, index: number): string {
   return typeof b?.tag === 'string' ? b.tag : '';
 }
 
-function ruleLabel(rule: RuleObject, index: number): string {
+// The rule that a loopback fallback makes is the panel's own: the routing tab hides it, and it goes with the loopback.
+const isLoopbackRule = (rule: RuleObject | undefined): boolean => {
+  const inbound = rule?.inboundTag;
+  return Array.isArray(inbound) && inbound.some(isBalancerLoopbackTag);
+};
+
+// A rule without a ruleTag is numbered as the routing tab numbers it, among the rules that it shows.
+function ruleLabel(rule: RuleObject, rules: RuleObject[], index: number): string {
   const tag = typeof rule.ruleTag === 'string' ? rule.ruleTag.trim() : '';
-  return tag || `#${index + 1}`;
+  return tag || `#${rules.slice(0, index + 1).filter((r) => !isLoopbackRule(r)).length}`;
 }
 
 // An entry without a tag is named by its position, as a rule without a ruleTag is.
@@ -158,13 +165,16 @@ function ruleImpacts(
   removedBalancers: Set<string>,
 ): RuleImpact[] {
   const impacts: RuleImpact[] = [];
-  ruleList(tt).forEach((rule, index) => {
+  const rules = ruleList(tt);
+  rules.forEach((rule, index) => {
+    if (isLoopbackRule(rule)) return;
     const verdict = classifyRule(rule, removedOutbounds, removedBalancers);
     if (!verdict) return;
+    const label = ruleLabel(rule, rules, index);
     impacts.push(
       verdict.keeps
-        ? { index, label: ruleLabel(rule, index), fate: 'modified', keeps: verdict.keeps }
-        : { index, label: ruleLabel(rule, index), fate: 'removed' },
+        ? { index, label, fate: 'modified', keeps: verdict.keeps }
+        : { index, label, fate: 'removed' },
     );
   });
   return impacts;
@@ -304,12 +314,6 @@ export function planOutboundDeletion(tt: XraySettingsValue, index: number): Dele
   };
 }
 
-// The rule that a loopback fallback makes is the panel's own: it goes with the loopback, and the preview does not list it.
-const isLoopbackRule = (rule: RuleObject | undefined): boolean => {
-  const inbound = rule?.inboundTag;
-  return Array.isArray(inbound) && inbound.some(isBalancerLoopbackTag);
-};
-
 /** The plan for several outbounds and balancers at once: one cascade, with the rule labels of the template as it stands. */
 export function planDeletionByTags(
   tt: XraySettingsValue,
@@ -323,9 +327,7 @@ export function planDeletionByTags(
   const obs = observersRemovedBy(tt, removedOutbounds, removedBalancers);
   return {
     ...emptyImpact(),
-    rules: ruleImpacts(tt, removedOutbounds, removedBalancers).filter(
-      (r) => !isLoopbackRule(ruleList(tt)[r.index]),
-    ),
+    rules: ruleImpacts(tt, removedOutbounds, removedBalancers),
     balancers: [
       ...cascaded.map((tag) => ({ tag, reason: 'selectorEmptied' as const })),
       ...balancersEditedBy(tt, removedOutbounds, removedBalancers),
