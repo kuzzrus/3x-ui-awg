@@ -67,6 +67,67 @@ func TestEngineStatusBlamesARefusedEditOfAnEngineThatKeepsRunning(t *testing.T) 
 	}
 }
 
+// A relay that could not be renewed keeps the clients of the time it started: it serves the inbounds that did not change as they were,
+// and the one that changed not at all.
+func TestEngineStatusBlamesOnlyTheInboundsThatARelayThatCouldNotBeRenewedDoesNotCarry(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+	first := aliceInstance()
+	if err := m.Ensure(reachabilityHost, first); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	// Two inbounds with a client of the same name, which the relay does not take.
+	second := Instance{Id: 2, Clients: []ClientSecret{{Name: "alice", Secret: "ffeeddccbbaa99887766554433221100"}}}
+
+	for tick := 1; tick <= 2; tick++ {
+		m.Reconcile(reachabilityHost, []Instance{first, second})
+		if got := m.EngineStatus(1); got != (EngineStatus{Running: true}) {
+			t.Fatalf("tick %d: EngineStatus of the inbound that did not change = %+v, want it running", tick, got)
+		}
+		got := m.EngineStatus(2)
+		if got.Running || !strings.HasPrefix(got.Error, "the shared relay was not updated: ") || !strings.Contains(got.Error, "duplicate tproxy client name") {
+			t.Fatalf("tick %d: EngineStatus of the new inbound = %+v, want it stopped, with the failure to renew the relay as the reason", tick, got)
+		}
+	}
+
+	second.Clients[0].Name = "bob"
+	m.Reconcile(reachabilityHost, []Instance{first, second})
+	for _, id := range []int{1, 2} {
+		if got := m.EngineStatus(id); got != (EngineStatus{Running: true}) {
+			t.Errorf("EngineStatus of inbound %d once the relay was renewed = %+v, want it running and the reason forgotten", id, got)
+		}
+	}
+}
+
+func TestRelayCarriesTheClientsOfAnInboundAsTheyAre(t *testing.T) {
+	const backend = "127.0.0.1:4000"
+	alice := profileSpec{Name: "alice", Secret: "aa", Backend: backend}
+	cases := []struct {
+		name  string
+		relay []profileSpec
+		want  bool
+	}{
+		{"the same client", []profileSpec{alice}, true},
+		{"the same client and those of another inbound", []profileSpec{alice, {Name: "bob", Secret: "bb", Backend: "127.0.0.1:5000"}}, true},
+		{"no client", nil, false},
+		{"a secret that was edited", []profileSpec{{Name: "alice", Secret: "cc", Backend: backend}}, false},
+		{"an engine that moved to another port", []profileSpec{{Name: "alice", Secret: "aa", Backend: "127.0.0.1:4001"}}, false},
+		{"a client that was removed", []profileSpec{alice, {Name: "carol", Secret: "dd", Backend: backend}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := newTestManager()
+			m.instances[1] = Instance{Id: 1, Clients: []ClientSecret{{Name: "alice", Secret: "aa"}}}
+			m.server = &managedServer{specs: c.relay}
+			if got := m.relayCarriesLocked(1, 4000); got != c.want {
+				t.Errorf("relayCarriesLocked = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestEngineStatusSaysWhyAReconcileRefusedTheStartAndForgetsItOnceTheEngineRuns(t *testing.T) {
 	installFakeBinaries(t)
 	seedTelegramConfigFiles(t)

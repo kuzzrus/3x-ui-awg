@@ -30,6 +30,7 @@ type managedServer struct {
 	listenAddr  string
 	adminAddr   string
 	fingerprint string
+	specs       []profileSpec // the profiles that it was started with
 }
 
 // Manager owns every tproxy-related process: the one shared tproxy-server
@@ -201,10 +202,11 @@ func (m *Manager) noteRelayLocked(err error) {
 	}
 }
 
-// reasonText is err for the admin to read: a "what it said last" that is empty leaves no colon dangling at the end.
-func reasonText(err error) string {
-	return strings.TrimSuffix(strings.TrimSpace(err.Error()), ":")
-}
+// reasonText is err for the admin to read.
+func reasonText(err error) string { return trimReason(err.Error()) }
+
+// trimReason leaves no colon dangling at the end of a reason whose "what it said last" is empty.
+func trimReason(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ":") }
 
 func (m *Manager) failEngine(id int, err error) {
 	m.mu.Lock()
@@ -413,7 +415,7 @@ func (m *Manager) recomputeSharedServerLocked(hostname string) (*childProcess, b
 	if err := proc.Start(); err != nil {
 		return nil, false, err
 	}
-	m.server = &managedServer{proc: proc, listenAddr: listenAddr, adminAddr: adminAddr, fingerprint: fp}
+	m.server = &managedServer{proc: proc, listenAddr: listenAddr, adminAddr: adminAddr, fingerprint: fp, specs: specs}
 	logger.Info("tproxy: started shared relay")
 	return proc, true, nil
 }
@@ -693,24 +695,51 @@ func (m *Manager) EngineStatus(id int) EngineStatus {
 	cur, ok := m.mtproxies[id]
 	if st.Error == "" && ok {
 		if st.Error = servingProblem("the engine", cur.proc); st.Error == "" {
-			st.Error = m.relayProblemLocked()
+			st.Error = m.relayProblemLocked(id, cur.clientPort)
 		}
 	}
 	st.Running = ok && st.Error == ""
 	return st
 }
 
-// relayProblemLocked is why the shared relay does not serve, and empty when it does.
-func (m *Manager) relayProblemLocked() string {
+// relayProblemLocked is why the shared relay does not serve inbound id, whose engine listens at clientPort, and empty when it does.
+func (m *Manager) relayProblemLocked(id, clientPort int) string {
 	switch {
 	case m.server != nil && m.server.proc.IsRunning():
-		return servingProblem("the shared relay", m.server.proc)
+		if why := servingProblem("the shared relay", m.server.proc); why != "" {
+			return why
+		}
+		if !m.relayCarriesLocked(id, clientPort) {
+			return trimReason("the shared relay was not updated: " + m.relayFailed)
+		}
+		return ""
 	case m.relayFailed != "":
 		return m.relayFailed
 	case m.server == nil:
 		return "the shared relay is not running"
 	}
 	return stoppedReason("the shared relay", m.server.proc)
+}
+
+// relayCarriesLocked reports whether the running relay holds inbound id's clients as they are now: a relay that could not be renewed
+// keeps those of the time it started. clientPort is where the engine of the inbound listens, which is how the relay names it.
+func (m *Manager) relayCarriesLocked(id, clientPort int) bool {
+	backend := fmt.Sprintf("127.0.0.1:%d", clientPort)
+	want := make(map[profileSpec]struct{})
+	for _, c := range m.instances[id].Clients {
+		want[profileSpec{Name: c.Name, Secret: c.Secret, Backend: backend}] = struct{}{}
+	}
+	held := 0
+	for _, s := range m.server.specs {
+		if s.Backend != backend {
+			continue
+		}
+		if _, ok := want[s]; !ok {
+			return false
+		}
+		held++
+	}
+	return held == len(want)
 }
 
 // servingProblem is why p does not serve: it stopped, or it is alive and gave no sign of listening when the panel waited for it.
