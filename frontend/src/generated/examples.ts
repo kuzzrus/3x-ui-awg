@@ -1619,6 +1619,12 @@ export const EXAMPLES: Record<string, unknown> = {
     "running": true,
     "username": "xui_bot"
   },
+  "TproxyEngine": {
+    "detail": "tproxy: Telegram's data centers are unreachable from this host",
+    "inboundId": 3,
+    "reason": "failed",
+    "running": false
+  },
   "Traffic": {
     "Down": 2097152,
     "IsInbound": true,

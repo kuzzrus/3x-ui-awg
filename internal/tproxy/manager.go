@@ -46,7 +46,13 @@ type Manager struct {
 	lastEgressFingerprint string
 	// reach is the last verdict of the probe that a fresh engine start waits for; see reachability.go.
 	reach dcReachability
+	// failed is why the last start of an inbound's engine failed, and relayFailed the same for the shared relay.
+	failed      map[int]string
+	relayFailed string
 }
+
+// platformCheck is checkPlatform for this host, a seam for the tests.
+var platformCheck = func() error { return checkPlatform(runtime.GOOS, runtime.GOARCH) }
 
 var (
 	managerOnce sync.Once
@@ -133,7 +139,7 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 // Ensure brings inst's MTProxy engine and the shared relay's profile set in
 // line with it. hostname is frontproxy's own public TLS domain.
 func (m *Manager) Ensure(hostname string, inst Instance) error {
-	if err := checkPlatform(runtime.GOOS, runtime.GOARCH); err != nil {
+	if err := platformCheck(); err != nil {
 		return err
 	}
 	// An admin who has just repaired the route to Telegram is not held to the failure that was seen before it.
@@ -141,11 +147,13 @@ func (m *Manager) Ensure(hostname string, inst Instance) error {
 	m.mu.Lock()
 	m.sweepOrphansLocked()
 	mtproxyStarted, err := m.ensureMTProxyLocked(inst)
+	m.noteEngineLocked(inst.Id, err)
 	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
 	serverStarted, _, err := m.recomputeSharedServerLocked(hostname)
+	m.noteRelayLocked(err)
 	// Independent of the two calls above and of their own error -- an
 	// egress-routing preference is not something a shared relay's own
 	// trouble should block from applying. See applyEgressRedirectsLocked's
@@ -160,15 +168,51 @@ func (m *Manager) Ensure(hostname string, inst Instance) error {
 	if mtproxyStarted != nil {
 		if err := mtproxyStarted.WaitReady(); err != nil {
 			m.Remove(hostname, inst.Id)
-			return fmt.Errorf("tproxy: inbound %d: %w", inst.Id, err)
+			err = fmt.Errorf("tproxy: inbound %d: %w", inst.Id, err)
+			m.failEngine(inst.Id, err)
+			return err
 		}
 	}
 	if serverStarted != nil {
 		if err := serverStarted.WaitReady(); err != nil {
-			return fmt.Errorf("tproxy: shared relay: %w", err)
+			err = fmt.Errorf("tproxy: shared relay: %w", err)
+			m.failRelay(err)
+			return err
 		}
 	}
 	return nil
+}
+
+// noteEngineLocked keeps why inbound id's engine could not start, and forgets it once the engine could.
+func (m *Manager) noteEngineLocked(id int, err error) {
+	if err == nil {
+		delete(m.failed, id)
+		return
+	}
+	if m.failed == nil {
+		m.failed = map[int]string{}
+	}
+	m.failed[id] = err.Error()
+}
+
+// noteRelayLocked is noteEngineLocked for the shared relay.
+func (m *Manager) noteRelayLocked(err error) {
+	m.relayFailed = ""
+	if err != nil {
+		m.relayFailed = err.Error()
+	}
+}
+
+func (m *Manager) failEngine(id int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.noteEngineLocked(id, err)
+}
+
+func (m *Manager) failRelay(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.noteRelayLocked(err)
 }
 
 // ensureMTProxyLocked is Ensure's non-blocking half for the per-inbound
@@ -485,6 +529,7 @@ func (m *Manager) Remove(hostname string, id int) {
 	m.mu.Lock()
 	m.removeMTProxyLocked(id)
 	delete(m.instances, id)
+	delete(m.failed, id)
 	_, _, err := m.recomputeSharedServerLocked(hostname)
 	// A removed instance may have been the last (or only) one with
 	// routeThroughXray set -- see Ensure's identical call.
@@ -503,7 +548,7 @@ func (m *Manager) Remove(hostname string, id int) {
 // ticks on a timer rather than reacting to an admin action should gate any
 // downstream reload on it, instead of reloading on every tick regardless.
 func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) {
-	if err := checkPlatform(runtime.GOOS, runtime.GOARCH); err != nil {
+	if err := platformCheck(); err != nil {
 		if len(desired) > 0 {
 			logger.Warningf("tproxy: reconcile skipped: %v", err)
 		}
@@ -524,6 +569,11 @@ func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) 
 			changed = true
 		}
 	}
+	for id := range m.failed {
+		if _, ok := want[id]; !ok {
+			delete(m.failed, id)
+		}
+	}
 
 	type pending struct {
 		id   int
@@ -532,6 +582,7 @@ func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) 
 	var toAwait []pending
 	for _, inst := range desired {
 		proc, err := m.ensureMTProxyLocked(inst)
+		m.noteEngineLocked(inst.Id, err)
 		if err != nil {
 			// A refused start is said once, when the verdict changes; it would otherwise be repeated every tick.
 			if !errors.Is(err, errTelegramUnreachable) {
@@ -546,6 +597,7 @@ func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) 
 	}
 
 	serverProc, serverChanged, err := m.recomputeSharedServerLocked(hostname)
+	m.noteRelayLocked(err)
 	// See Ensure's identical call: independent of everything else in this
 	// pass, applied once per tick rather than once per instance.
 	if egErr := m.applyEgressRedirectsLocked(); egErr != nil {
@@ -565,6 +617,7 @@ func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) 
 	if serverProc != nil {
 		if err := serverProc.WaitReady(); err != nil {
 			logger.Warningf("tproxy: shared relay: %v", err)
+			m.failRelay(fmt.Errorf("tproxy: shared relay: %w", err))
 		}
 	}
 	return changed
@@ -608,6 +661,7 @@ func (m *Manager) StopAll() {
 		m.removeMTProxyLocked(id)
 	}
 	m.instances = map[int]Instance{}
+	m.failed, m.relayFailed = nil, ""
 	if m.server != nil {
 		_ = m.server.proc.Stop()
 		m.server = nil
@@ -622,4 +676,44 @@ func (m *Manager) IsRunning(id int) bool {
 	defer m.mu.Unlock()
 	cur, ok := m.mtproxies[id]
 	return ok && cur.proc.IsRunning()
+}
+
+// EngineStatus is what is known of the engine of one tproxy inbound.
+type EngineStatus struct {
+	// Running is true while the engine and the shared relay that serves it both run.
+	Running bool
+	// Error is why the last start failed, or what stopped the engine or the relay since. Empty when nothing was tried yet.
+	Error string
+}
+
+// EngineStatus reports inbound id's engine, and the shared relay that it needs.
+func (m *Manager) EngineStatus(id int) EngineStatus {
+	if err := platformCheck(); err != nil {
+		return EngineStatus{Error: err.Error()}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.mtproxies[id]
+	engine := ok && cur.proc.IsRunning()
+	relay := m.server != nil && m.server.proc.IsRunning()
+	st := EngineStatus{Running: engine && relay, Error: m.failed[id]}
+	switch {
+	case st.Error != "" || !ok:
+	case !engine:
+		st.Error = stoppedReason("the engine", cur.proc)
+	case !relay:
+		st.Error = m.relayFailed
+		if st.Error == "" {
+			st.Error = "the shared relay is not running"
+		}
+	}
+	return st
+}
+
+// stoppedReason says that p stopped, with the last thing it said when it did.
+func stoppedReason(what string, p *childProcess) string {
+	if last := p.GetResult(); last != "" {
+		return what + " stopped: " + last
+	}
+	return what + " stopped"
 }

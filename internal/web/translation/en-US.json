@@ -344,6 +344,14 @@
       "node": "Node",
       "deployTo": "Deploy to",
       "localPanel": "Local panel",
+      "tproxyEngine": {
+        "running": "Engine running",
+        "stopped": "Engine stopped",
+        "lastStartFailed": "Running, but the last start failed: {detail}",
+        "noClients": "No client of this inbound has a Telegram secret that can connect, so there is nothing to run.",
+        "noDomain": "The reverse proxy has no domain, which the Telegram web proxy needs. Set it in Settings, Reverse proxy.",
+        "notStarted": "The engine has not been started yet. The panel tries every few seconds."
+      },
       "fallbacks": {
         "title": "Fallbacks",
         "empty": "No fallbacks yet",
