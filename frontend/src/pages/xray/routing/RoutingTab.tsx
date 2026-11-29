@@ -14,14 +14,14 @@ import {
 import { catTabLabel } from '@/pages/settings/catTabLabel';
 import PromptModal from '@/components/feedback/PromptModal';
 import TextModal from '@/components/feedback/TextModal';
-import { isBalancerLoopbackTag } from '../balancers/balancer-loopback';
+import { hasLoopbackInboundTag, isBalancerLoopbackTag } from '../balancers/balancer-loopback';
 import RoutingBasic from './RoutingBasic';
 import RouteTester from './RouteTester';
 import RuleFormModal from './RuleFormModal';
 import type { RoutingRule } from './RuleFormModal';
 import RuleCardList from './RuleCardList';
 import { useRoutingColumns } from './useRoutingColumns';
-import { arrJoin, csv, originalRuleIndex } from './helpers';
+import { arrJoin, originalRuleIndex } from './helpers';
 import type { RuleRow } from './types';
 import type { XraySettingsValue, SetTemplate } from '@/hooks/useXraySetting';
 import type { RuleObject } from '@/schemas/routing';
@@ -86,7 +86,7 @@ export default function RoutingTab({
           r.balancerTag = rule.balancerTag;
           return r;
         })
-        .filter((r) => !csv(r.inboundTag).some(isBalancerLoopbackTag)),
+        .filter((r) => !hasLoopbackInboundTag(r.inboundTag)),
     [rules],
   );
 
