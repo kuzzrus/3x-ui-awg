@@ -101,6 +101,36 @@ func TestEngineStatusBlamesOnlyTheInboundsThatARelayThatCouldNotBeRenewedDoesNot
 	}
 }
 
+// A relay answers the domain it was started for and no other: after a change of the domain that it could not follow, no client of any
+// inbound gets through, though none of the clients changed.
+func TestEngineStatusBlamesEveryInboundWhenARelayThatCouldNotBeRenewedKeepsTheOldDomain(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+	desired := []Instance{aliceInstance()}
+	if err := m.Ensure(reachabilityHost, desired[0]); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	apply := applyFirewall
+	applyFirewall = func(context.Context, []int) error { return errors.New("nft is not available") }
+	t.Cleanup(func() { applyFirewall = apply })
+
+	for tick := 1; tick <= 2; tick++ {
+		m.Reconcile("other.example.com", desired)
+		got := m.EngineStatus(1)
+		if got.Running || !strings.HasPrefix(got.Error, "the shared relay was not updated: ") || !strings.Contains(got.Error, "nft is not available") {
+			t.Fatalf("tick %d: EngineStatus = %+v, want it stopped, with the failure to renew the relay as the reason", tick, got)
+		}
+	}
+
+	applyFirewall = apply
+	m.Reconcile("other.example.com", desired)
+	if got := m.EngineStatus(1); got != (EngineStatus{Running: true}) {
+		t.Errorf("EngineStatus = %+v once the relay follows the domain, want it running and the reason forgotten", got)
+	}
+}
+
 func TestRelayCarriesTheClientsOfAnInboundAsTheyAre(t *testing.T) {
 	const backend = "127.0.0.1:4000"
 	alice := profileSpec{Name: "alice", Secret: "aa", Backend: backend}

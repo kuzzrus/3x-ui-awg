@@ -30,6 +30,7 @@ type managedServer struct {
 	listenAddr  string
 	adminAddr   string
 	fingerprint string
+	hostname    string        // the domain that it was started for
 	specs       []profileSpec // the profiles that it was started with
 }
 
@@ -47,6 +48,8 @@ type Manager struct {
 	lastEgressFingerprint string
 	// reach is the last verdict of the probe that a fresh engine start waits for; see reachability.go.
 	reach dcReachability
+	// hostname is the domain that the last Ensure, Reconcile or Remove asked the shared relay to serve.
+	hostname string
 	// failed is why the last start of an inbound's engine failed, and relayFailed the same for the shared relay.
 	failed      map[int]string
 	relayFailed string
@@ -337,6 +340,7 @@ func (m *Manager) removeMTProxyLocked(id int) {
 // timer (unlike an admin-triggered CRUD call) can skip reacting when nothing
 // did.
 func (m *Manager) recomputeSharedServerLocked(hostname string) (*childProcess, bool, error) {
+	m.hostname = hostname
 	specs := m.profileSpecsLocked()
 
 	if len(specs) == 0 {
@@ -415,7 +419,7 @@ func (m *Manager) recomputeSharedServerLocked(hostname string) (*childProcess, b
 	if err := proc.Start(); err != nil {
 		return nil, false, err
 	}
-	m.server = &managedServer{proc: proc, listenAddr: listenAddr, adminAddr: adminAddr, fingerprint: fp, specs: specs}
+	m.server = &managedServer{proc: proc, listenAddr: listenAddr, adminAddr: adminAddr, fingerprint: fp, hostname: hostname, specs: specs}
 	logger.Info("tproxy: started shared relay")
 	return proc, true, nil
 }
@@ -709,7 +713,8 @@ func (m *Manager) relayProblemLocked(id, clientPort int) string {
 		if why := servingProblem("the shared relay", m.server.proc); why != "" {
 			return why
 		}
-		if !m.relayCarriesLocked(id, clientPort) {
+		// A relay that could not be renewed keeps the domain it was started for, which it answers alone, and the clients of that time.
+		if m.server.hostname != m.hostname || !m.relayCarriesLocked(id, clientPort) {
 			return trimReason("the shared relay was not updated: " + m.relayFailed)
 		}
 		return ""
