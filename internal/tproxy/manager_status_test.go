@@ -3,9 +3,11 @@ package tproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEngineStatusOfAnEngineThatRuns(t *testing.T) {
@@ -41,6 +43,27 @@ func TestEngineStatusSaysWhyAnEnsureFailed(t *testing.T) {
 	got := m.EngineStatus(1)
 	if got.Running || !strings.Contains(got.Error, "EnsureTelegramConfigFiles") {
 		t.Errorf("EngineStatus = %+v, want it stopped, with what Ensure said as the reason", got)
+	}
+}
+
+// A refused edit leaves the engine of the old secrets running, and the inbound still is not what the admin asked for.
+func TestEngineStatusBlamesARefusedEditOfAnEngineThatKeepsRunning(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+	if err := m.Ensure(reachabilityHost, aliceInstance()); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	edited := Instance{Id: 1, Clients: []ClientSecret{{Name: "alice", Secret: "too short"}}}
+
+	m.Reconcile(reachabilityHost, []Instance{edited})
+
+	if !m.IsRunning(1) {
+		t.Fatal("the engine of the old secrets does not run any more")
+	}
+	if got := m.EngineStatus(1); got.Running || !strings.Contains(got.Error, "alice") {
+		t.Errorf("EngineStatus = %+v, want it stopped, with the refused secret of alice as the reason", got)
 	}
 }
 
@@ -207,6 +230,103 @@ func TestEngineStatusKeepsWhyAnEnsureThatFoundTheEngineDeadFailed(t *testing.T) 
 	got := m.EngineStatus(1)
 	if got.Running || !strings.Contains(got.Error, "boom") {
 		t.Errorf("EngineStatus = %+v, want it stopped, with what the engine said when it exited as the reason", got)
+	}
+}
+
+// installDeafBinary puts a program that stays alive and never listens at the place of a fake binary, so that the panel gives up waiting
+// for it while it still runs.
+func installDeafBinary(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatalf("install a program that never listens: %v", err)
+	}
+	waited := startupTimeout
+	startupTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { startupTimeout = waited })
+}
+
+func TestEngineStatusSaysAnEngineThatLivesButNeverListensIsStopped(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	installDeafBinary(t, mtproxyBinaryPath())
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+	desired := []Instance{aliceInstance()}
+
+	m.Reconcile(reachabilityHost, desired)
+	m.mu.Lock()
+	want := fmt.Sprintf("the engine did not start listening on 127.0.0.1:%d", m.mtproxies[1].clientPort)
+	m.mu.Unlock()
+	if got := m.EngineStatus(1); got.Running || got.Error != want {
+		t.Fatalf("EngineStatus = %+v, want it stopped, with %q as the reason", got, want)
+	}
+
+	// The next tick finds the same engine alive, and must not take it for one that works.
+	m.Reconcile(reachabilityHost, desired)
+	if got := m.EngineStatus(1); got.Running || got.Error != want {
+		t.Errorf("EngineStatus = %+v on the next tick, want it still stopped, with %q as the reason", got, want)
+	}
+}
+
+func TestEngineStatusSaysARelayThatLivesButNeverListensIsStopped(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	installDeafBinary(t, tproxyServerBinaryPath())
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+	desired := []Instance{aliceInstance()}
+
+	m.Reconcile(reachabilityHost, desired)
+	m.mu.Lock()
+	want := "the shared relay did not start listening on " + m.server.listenAddr
+	m.mu.Unlock()
+	if got := m.EngineStatus(1); got.Running || got.Error != want {
+		t.Fatalf("EngineStatus = %+v, want it stopped, with %q as the reason", got, want)
+	}
+
+	m.Reconcile(reachabilityHost, desired)
+	if got := m.EngineStatus(1); got.Running || got.Error != want {
+		t.Errorf("EngineStatus = %+v on the next tick, want it still stopped, with %q as the reason", got, want)
+	}
+}
+
+// Ensure takes an engine that never listened out of the manager, and the next tick starts it again: the reason has to survive both.
+func TestEngineStatusKeepsWhyAnEnsureThatFoundTheEngineDeafFailed(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	installDeafBinary(t, mtproxyBinaryPath())
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+
+	if err := m.Ensure(reachabilityHost, aliceInstance()); err == nil {
+		t.Fatal("Ensure succeeded for an engine that never listens")
+	}
+	got := m.EngineStatus(1)
+	if got.Running || !strings.HasPrefix(got.Error, "tproxy: inbound 1: did not start listening on 127.0.0.1:") || strings.HasSuffix(got.Error, ":") {
+		t.Errorf("EngineStatus = %+v, want it stopped, with the engine that never listened as the reason, ending in no colon", got)
+	}
+
+	m.Reconcile(reachabilityHost, []Instance{aliceInstance()})
+	got = m.EngineStatus(1)
+	if got.Running || !strings.HasPrefix(got.Error, "the engine did not start listening on 127.0.0.1:") {
+		t.Errorf("EngineStatus = %+v after the tick that started it again, want it stopped, with the engine that never listened as the reason", got)
+	}
+}
+
+func TestEngineStatusKeepsWhyAnEnsureThatFoundTheRelayDeafFailed(t *testing.T) {
+	installFakeBinaries(t)
+	seedTelegramConfigFiles(t)
+	installDeafBinary(t, tproxyServerBinaryPath())
+	m := newTestManager()
+	t.Cleanup(m.StopAll)
+
+	if err := m.Ensure(reachabilityHost, aliceInstance()); err == nil {
+		t.Fatal("Ensure succeeded for a relay that never listens")
+	}
+
+	got := m.EngineStatus(1)
+	if got.Running || !strings.HasPrefix(got.Error, "the shared relay did not start listening on 127.0.0.1:") {
+		t.Errorf("EngineStatus = %+v, want it stopped, with the relay that never listened as the reason", got)
 	}
 }
 

@@ -175,9 +175,7 @@ func (m *Manager) Ensure(hostname string, inst Instance) error {
 	}
 	if serverStarted != nil {
 		if err := serverStarted.WaitReady(); err != nil {
-			err = fmt.Errorf("tproxy: shared relay: %w", err)
-			m.failRelay(err)
-			return err
+			return fmt.Errorf("tproxy: shared relay: %w", err)
 		}
 	}
 	return nil
@@ -192,27 +190,26 @@ func (m *Manager) noteEngineLocked(id int, err error) {
 	if m.failed == nil {
 		m.failed = map[int]string{}
 	}
-	m.failed[id] = err.Error()
+	m.failed[id] = reasonText(err)
 }
 
 // noteRelayLocked is noteEngineLocked for the shared relay.
 func (m *Manager) noteRelayLocked(err error) {
 	m.relayFailed = ""
 	if err != nil {
-		m.relayFailed = err.Error()
+		m.relayFailed = reasonText(err)
 	}
+}
+
+// reasonText is err for the admin to read: a "what it said last" that is empty leaves no colon dangling at the end.
+func reasonText(err error) string {
+	return strings.TrimSuffix(strings.TrimSpace(err.Error()), ":")
 }
 
 func (m *Manager) failEngine(id int, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.noteEngineLocked(id, err)
-}
-
-func (m *Manager) failRelay(err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.noteRelayLocked(err)
 }
 
 // ensureMTProxyLocked is Ensure's non-blocking half for the per-inbound
@@ -617,7 +614,6 @@ func (m *Manager) Reconcile(hostname string, desired []Instance) (changed bool) 
 	if serverProc != nil {
 		if err := serverProc.WaitReady(); err != nil {
 			logger.Warningf("tproxy: shared relay: %v", err)
-			m.failRelay(fmt.Errorf("tproxy: shared relay: %w", err))
 		}
 	}
 	return changed
@@ -680,9 +676,9 @@ func (m *Manager) IsRunning(id int) bool {
 
 // EngineStatus is what is known of the engine of one tproxy inbound.
 type EngineStatus struct {
-	// Running is true while the engine and the shared relay that serves it both run.
+	// Running is true while the engine and the shared relay that serves it both run, and listened when the panel waited for them.
 	Running bool
-	// Error is why the last start failed, or what stopped the engine or the relay since. Empty when nothing was tried yet.
+	// Error is why the last start failed, what stopped the engine or the relay since, or that one never listened. Empty when nothing was tried yet.
 	Error string
 }
 
@@ -693,21 +689,40 @@ func (m *Manager) EngineStatus(id int) EngineStatus {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	st := EngineStatus{Error: m.failed[id]}
 	cur, ok := m.mtproxies[id]
-	engine := ok && cur.proc.IsRunning()
-	relay := m.server != nil && m.server.proc.IsRunning()
-	st := EngineStatus{Running: engine && relay, Error: m.failed[id]}
-	switch {
-	case st.Error != "" || !ok:
-	case !engine:
-		st.Error = stoppedReason("the engine", cur.proc)
-	case !relay:
-		st.Error = m.relayFailed
-		if st.Error == "" {
-			st.Error = "the shared relay is not running"
+	if st.Error == "" && ok {
+		if st.Error = servingProblem("the engine", cur.proc); st.Error == "" {
+			st.Error = m.relayProblemLocked()
 		}
 	}
+	st.Running = ok && st.Error == ""
 	return st
+}
+
+// relayProblemLocked is why the shared relay does not serve, and empty when it does.
+func (m *Manager) relayProblemLocked() string {
+	switch {
+	case m.server != nil && m.server.proc.IsRunning():
+		return servingProblem("the shared relay", m.server.proc)
+	case m.relayFailed != "":
+		return m.relayFailed
+	case m.server == nil:
+		return "the shared relay is not running"
+	}
+	return stoppedReason("the shared relay", m.server.proc)
+}
+
+// servingProblem is why p does not serve: it stopped, or it is alive and gave no sign of listening when the panel waited for it.
+// Empty when it does serve.
+func servingProblem(what string, p *childProcess) string {
+	if !p.IsRunning() {
+		return stoppedReason(what, p)
+	}
+	if err := p.ReadyErr(); err != nil {
+		return what + " " + reasonText(err)
+	}
+	return ""
 }
 
 // stoppedReason says that p stopped, with the last thing it said when it did.

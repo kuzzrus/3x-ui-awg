@@ -86,6 +86,7 @@ type childProcess struct {
 	readyAddr       string // loopback "ip:port" WaitReady polls
 	logWriter       *procLogWriter
 	exitErr         error
+	readyErr        error // what WaitReady last said of this process: nil once it listened, or why it gave up
 	intentionalStop atomic.Bool
 	// dropToGID is 0 for a child that must stay root (tproxy-server), or
 	// mtproxyEgressGID(inbound id) for an MTProxy engine -- see privdrop.go's
@@ -206,9 +207,20 @@ func (p *childProcess) Start() error {
 }
 
 // WaitReady blocks until readyAddr accepts a connection, so a caller never
-// observes a "running" instance that is not actually serving yet.
+// observes a "running" instance that is not actually serving yet. It keeps its verdict, for ReadyErr.
 func (p *childProcess) WaitReady() error {
-	return waitForListener(p.readyAddr, p)
+	err := waitForListener(p.readyAddr, p)
+	p.mu.Lock()
+	p.readyErr = err
+	p.mu.Unlock()
+	return err
+}
+
+// ReadyErr is why WaitReady gave up on this process, and nil while it has not, or once the process listened.
+func (p *childProcess) ReadyErr() error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.readyErr
 }
 
 func (p *childProcess) wait(cmd *exec.Cmd, done chan struct{}) {
