@@ -15,13 +15,16 @@ import {
   mixedNetworkLabel,
 } from './helpers';
 import { InboundSpeedTag, isActiveSpeed } from './InboundSpeedTag';
+import { TproxyEngineTag } from './TproxyEngineTag';
 import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry } from './types';
+import type { TproxyEngine } from '@/api/queries/useTproxyEnginesQuery';
 
 interface InboundStatsModalProps {
   open: boolean;
   record: DBInboundRecord | null;
   hasActiveNode: boolean;
   nodesById: Map<number, NodeRecord>;
+  tproxyEngines: Map<number, TproxyEngine>;
   clientCount: Record<number, ClientCountEntry>;
   inboundSpeed: Record<number, InboundSpeedEntry>;
   trafficDiff: number;
@@ -34,6 +37,7 @@ export default function InboundStatsModal({
   record,
   hasActiveNode,
   nodesById,
+  tproxyEngines,
   clientCount,
   inboundSpeed,
   trafficDiff,
@@ -49,6 +53,7 @@ export default function InboundStatsModal({
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
   }, [open]);
+  const engine = record ? tproxyEngines.get(record.id) : undefined;
 
   return (
     <Modal
@@ -91,6 +96,7 @@ export default function InboundStatsModal({
                   </>
                 );
               })()}
+            {engine && <TproxyEngineTag engine={engine} />}
           </div>
           <div className="stat-row">
             <span className="stat-label">{t('pages.inbounds.port')}</span>

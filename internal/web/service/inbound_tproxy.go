@@ -10,6 +10,60 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
+// TproxyEngine is the state of the engine of one enabled local tproxy inbound, for the inbounds list.
+type TproxyEngine struct {
+	InboundID int  `json:"inboundId" example:"3"`
+	Running   bool `json:"running" example:"false"`
+	// Reason is why it does not run: noClients and noDomain are for the admin to put right, notStarted passes by itself.
+	Reason string `json:"reason,omitempty" example:"failed"`
+	// Detail is the engine's own error, when it failed to start or stopped.
+	Detail string `json:"detail,omitempty" example:"tproxy: Telegram's data centers are unreachable from this host"`
+}
+
+// tproxyEngineStatus is what the manager knows of an inbound's engine, a seam for the tests.
+var tproxyEngineStatus = func(id int) tproxy.EngineStatus { return tproxy.GetManager().EngineStatus(id) }
+
+// TproxyEngines reports the engine of every enabled local tproxy inbound; hostname is the domain of the reverse proxy.
+func (s *InboundService) TproxyEngines(hostname string) ([]TproxyEngine, error) {
+	var ids []int
+	err := database.GetDB().Model(model.Inbound{}).
+		Where("protocol = ? AND enable = ? AND node_id IS NULL", model.Tproxy, true).
+		Order("id").
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	desired, err := s.DesiredTproxyInstances()
+	if err != nil {
+		return nil, err
+	}
+	hasClients := make(map[int]bool, len(desired))
+	for _, inst := range desired {
+		hasClients[inst.Id] = true
+	}
+	out := make([]TproxyEngine, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, tproxyEngineOf(id, hasClients[id], hostname, tproxyEngineStatus(id)))
+	}
+	return out, nil
+}
+
+func tproxyEngineOf(id int, hasClients bool, hostname string, st tproxy.EngineStatus) TproxyEngine {
+	out := TproxyEngine{InboundID: id, Running: st.Running, Detail: st.Error}
+	switch {
+	case st.Running:
+	case !hasClients:
+		out.Reason, out.Detail = "noClients", ""
+	case hostname == "":
+		out.Reason, out.Detail = "noDomain", ""
+	case st.Error != "":
+		out.Reason = "failed"
+	default:
+		out.Reason = "notStarted"
+	}
+	return out
+}
+
 // DesiredTproxyInstances derives the tproxy engine configs this panel should
 // run: one per enabled local inbound, excluding depleted clients.
 func (s *InboundService) DesiredTproxyInstances() ([]tproxy.Instance, error) {

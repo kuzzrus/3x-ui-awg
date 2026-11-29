@@ -1496,6 +1496,14 @@ export const TgBotCapabilitiesSchema = z.object({
 });
 export type TgBotCapabilities = z.infer<typeof TgBotCapabilitiesSchema>;
 
+export const TproxyEngineSchema = z.object({
+  detail: z.string().optional(),
+  inboundId: z.number().int(),
+  reason: z.string().optional(),
+  running: z.boolean(),
+});
+export type TproxyEngine = z.infer<typeof TproxyEngineSchema>;
+
 export const TrafficSchema = z.object({
   Down: z.number().int(),
   IsInbound: z.boolean(),

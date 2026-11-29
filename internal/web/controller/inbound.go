@@ -26,6 +26,7 @@ type InboundController struct {
 	clientService   service.ClientService
 	xrayService     service.XrayService
 	fallbackService service.FallbackService
+	settingService  service.SettingService
 }
 
 // NewInboundController creates a new InboundController and sets up its routes.
@@ -85,6 +86,7 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.GET("/:id/fallbacks", a.getFallbacks)
 	g.GET("/:id/awgDiagnostics", a.getAwgDiagnostics)
 	g.GET("/amneziawgKernelReadiness", a.getAmneziaWGKernelReadiness)
+	g.GET("/tproxyEngines", a.getTproxyEngines)
 
 	g.POST("/add", a.addInbound)
 	g.POST("/del/:id", a.delInbound)
@@ -153,6 +155,22 @@ func (a *InboundController) getInboundOptions(c *gin.Context) {
 // inbound on the kernel module, so the form can disable the toggle and say why.
 func (a *InboundController) getAmneziaWGKernelReadiness(c *gin.Context) {
 	jsonObj(c, amneziawgkern.HostReadiness(), nil)
+}
+
+// getTproxyEngines reports whether the engine of each enabled local tproxy inbound runs, and why not when it does not,
+// for the inbounds list. Gathering it changes nothing.
+func (a *InboundController) getTproxyEngines(c *gin.Context) {
+	hostname, err := a.settingService.GetFrontProxyDomain()
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "get"), err)
+		return
+	}
+	engines, err := a.inboundService.TproxyEngines(hostname)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "get"), err)
+		return
+	}
+	jsonObj(c, engines, nil)
 }
 
 // getInbound retrieves a specific inbound by its ID.

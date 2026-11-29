@@ -26,6 +26,8 @@ import {
   formatHostRemarksLabel,
 } from './helpers';
 import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry, RowAction } from './types';
+import type { TproxyEngine } from '@/api/queries/useTproxyEnginesQuery';
+import { TproxyEngineTag } from './TproxyEngineTag';
 
 interface UseInboundColumnsParams {
   hasAnyRemark: boolean;
@@ -33,6 +35,7 @@ interface UseInboundColumnsParams {
   hasActiveNode: boolean;
   nodesById: Map<number, NodeRecord>;
   hostRemarksByInboundId: Map<number, string[]>;
+  tproxyEngines: Map<number, TproxyEngine>;
   clientCount: Record<number, ClientCountEntry>;
   inboundSpeed: Record<number, InboundSpeedEntry>;
   subEnable: boolean;
@@ -48,6 +51,7 @@ export function useInboundColumns({
   hasActiveNode,
   nodesById,
   hostRemarksByInboundId,
+  tproxyEngines,
   clientCount,
   inboundSpeed,
   subEnable,
@@ -279,6 +283,8 @@ export function useInboundColumns({
                 </Tag>,
               );
           }
+          const engine = tproxyEngines.get(record.id);
+          if (engine) tags.push(<TproxyEngineTag key="engine" engine={engine} />);
           return <div className="protocol-tags">{tags}</div>;
         },
       },
@@ -476,6 +482,7 @@ export function useInboundColumns({
     hasActiveNode,
     nodesById,
     hostRemarksByInboundId,
+    tproxyEngines,
     clientCount,
     inboundSpeed,
     subEnable,

@@ -6234,6 +6234,34 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "TproxyEngine": {
+    "description": "TproxyEngine is the state of the engine of one enabled local tproxy inbound, for the inbounds list.",
+    "properties": {
+      "detail": {
+        "description": "Detail is the engine's own error, when it failed to start or stopped.",
+        "example": "tproxy: Telegram's data centers are unreachable from this host",
+        "type": "string"
+      },
+      "inboundId": {
+        "example": 3,
+        "type": "integer"
+      },
+      "reason": {
+        "description": "Reason is why it does not run: noClients and noDomain are for the admin to put right, notStarted passes by itself.",
+        "example": "failed",
+        "type": "string"
+      },
+      "running": {
+        "example": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "inboundId",
+      "running"
+    ],
+    "type": "object"
+  },
   "Traffic": {
     "description": "Traffic represents network traffic statistics for Xray connections.\nIt tracks upload and download bytes for inbound or outbound traffic.",
     "properties": {

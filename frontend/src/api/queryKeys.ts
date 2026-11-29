@@ -32,6 +32,7 @@ export const keys = {
     slim: () => ['inbounds', 'slim'] as const,
     options: () => ['inbounds', 'options'] as const,
     amneziawgKernelReadiness: () => ['inbounds', 'amneziawgKernelReadiness'] as const,
+    tproxyEngines: () => ['inbounds', 'tproxyEngines'] as const,
   },
   clients: {
     root: () => ['clients'] as const,

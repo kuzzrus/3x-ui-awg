@@ -29,6 +29,7 @@ import {
 
 import { HttpUtil } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
+import { useTproxyEnginesQuery } from '@/api/queries/useTproxyEnginesQuery';
 
 import { buildRowActionsMenu } from './RowActions';
 import { useInboundColumns } from './useInboundColumns';
@@ -99,6 +100,17 @@ export default function InboundList({
   );
 
   const hostRemarksByInboundId = useMemo(() => buildHostRemarksByInboundId(hosts), [hosts]);
+
+  // Only the engines of this panel's own enabled Telegram proxy inbounds are asked about, and only while there are any.
+  const hasTproxyEngine = useMemo(
+    () => dbInbounds.some((ib) => ib.protocol === 'tproxy' && ib.enable && ib.nodeId == null),
+    [dbInbounds],
+  );
+  const { data: tproxyEngineList } = useTproxyEnginesQuery(hasTproxyEngine);
+  const tproxyEngines = useMemo(
+    () => new Map((tproxyEngineList ?? []).map((engine) => [engine.inboundId, engine])),
+    [tproxyEngineList],
+  );
 
   const visibleInbounds = useMemo(() => {
     let list = dbInbounds;
@@ -172,6 +184,7 @@ export default function InboundList({
     hasActiveNode,
     nodesById,
     hostRemarksByInboundId,
+    tproxyEngines,
     clientCount,
     inboundSpeed,
     subEnable,
@@ -396,6 +409,7 @@ export default function InboundList({
         record={statsRecord}
         hasActiveNode={hasActiveNode}
         nodesById={nodesById}
+        tproxyEngines={tproxyEngines}
         clientCount={clientCount}
         inboundSpeed={inboundSpeed}
         trafficDiff={trafficDiff}

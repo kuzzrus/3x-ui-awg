@@ -1409,6 +1409,13 @@ export interface TgBotCapabilities {
   username: string;
 }
 
+export interface TproxyEngine {
+  detail?: string;
+  inboundId: number;
+  reason?: string;
+  running: boolean;
+}
+
 export interface Traffic {
   Down: number;
   IsInbound: boolean;

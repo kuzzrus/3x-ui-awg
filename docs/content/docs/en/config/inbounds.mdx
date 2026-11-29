@@ -93,6 +93,10 @@ The inbound editor accepts these protocols:
   route is repaired; saving the inbound again looks at once. An engine that
   already runs is not stopped, and an inbound whose engine is routed through an
   Xray outbound is not checked, because that is not the route its connections take.
+  The inbounds list tags each such inbound **Engine running** or **Engine
+  stopped**, and the second one says why when you point at it: no client has a
+  secret, the reverse proxy has no domain, the route to Telegram is cut, or the
+  error that the engine itself gave.
 </Callout>
 
 ## Fallbacks — multiple protocols on one port
