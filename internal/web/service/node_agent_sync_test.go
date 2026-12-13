@@ -307,7 +307,7 @@ func TestAgentSyncWaitsBeforeTryingAFailedPushAgain(t *testing.T) {
 
 // The push that drops the user carries the restart policy, so a blind restart into the
 // config the agent still holds would only add a second one.
-func TestRestartOnDisableLeavesAnAgentToItsPush(t *testing.T) {
+func TestRestartOnDepletionLeavesAnAgentToItsPush(t *testing.T) {
 	f := newSyncAgentFixture(t)
 	mgr := runtime.NewManager(runtime.LocalDeps{APIPort: func() int { return 0 }, SetNeedRestart: func() {}})
 	prev := runtime.GetManager()
@@ -317,7 +317,7 @@ func TestRestartOnDisableLeavesAnAgentToItsPush(t *testing.T) {
 	panel := &restartRecorder{}
 	mgr.SetRuntimeOverride(f.nodeID+1, panel)
 
-	(&InboundService{}).restartRemoteNodesOnDisable([]int{f.nodeID, f.nodeID + 1})
+	(&InboundService{}).restartRemoteNodesOnDepletion([]int{f.nodeID, f.nodeID + 1})
 
 	for deadline := time.Now().Add(5 * time.Second); panel.calls.Load() == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {

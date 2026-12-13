@@ -25,6 +25,19 @@ interface LogModalProps {
 const AUTO_UPDATE_INTERVAL = 5000;
 const NO_LINES: string[] = [];
 
+async function loadLogs(
+  sourcePath: string | undefined,
+  rows: string,
+  level: string,
+  syslog: boolean,
+): Promise<string[] | null> {
+  const msg = await HttpUtil.post<string[]>(
+    `${sourcePath ?? '/panel/api/server/logs'}/${rows}`,
+    sourcePath ? { level } : { level, syslog },
+  );
+  return msg?.success ? msg.obj || [] : null;
+}
+
 export default function LogModal({ open, onClose, source }: LogModalProps) {
   const { t } = useTranslation();
   const { isMobile } = useMediaQuery();
@@ -38,27 +51,22 @@ export default function LogModal({ open, onClose, source }: LogModalProps) {
   const [fetched, setFetched] = useState<{ path?: string; lines: string[] }>({ lines: NO_LINES });
   const sourcePath = source?.path;
   const logs = fetched.path === sourcePath ? fetched.lines : NO_LINES;
-  const currentPath = useRef(sourcePath);
   const busy = useRef(false);
-  useEffect(() => {
-    currentPath.current = sourcePath;
-  });
+  const latest = useRef(0);
 
   const runRefresh = useCallback(async () => {
+    // An answer for a log, or for options, that the dialog has left is not for the ones it shows now.
+    const request = ++latest.current;
     busy.current = true;
     try {
-      const msg = await HttpUtil.post<string[]>(
-        `${sourcePath ?? '/panel/api/server/logs'}/${rows}`,
-        sourcePath ? { level } : { level, syslog },
-      );
-      // An answer for a log the dialog has left is not for the one it shows now.
-      if (msg?.success && currentPath.current === sourcePath) {
-        setFetched({ path: sourcePath, lines: msg.obj || [] });
-      }
+      const next = await loadLogs(sourcePath, rows, level, syslog);
+      if (next && request === latest.current) setFetched({ path: sourcePath, lines: next });
       await PromiseUtil.sleep(300);
     } finally {
-      busy.current = false;
-      setLoading(false);
+      if (request === latest.current) {
+        busy.current = false;
+        setLoading(false);
+      }
     }
   }, [rows, level, syslog, sourcePath]);
 

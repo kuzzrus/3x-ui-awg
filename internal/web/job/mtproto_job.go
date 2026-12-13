@@ -21,9 +21,9 @@ func NewMtprotoJob() *MtprotoJob {
 	return new(MtprotoJob)
 }
 
-// mtprotoTrafficRows turns deltas into AddTraffic's rows: one per client email, as it keeps a single
-// row per email, and inbound totals without routedTags, which their Xray bridge already counts.
-func mtprotoTrafficRows(deltas []mtproto.Traffic, routedTags map[string]bool) ([]*xray.Traffic, []*xray.ClientTraffic) {
+// mtprotoTrafficRows turns deltas into AddTraffic's rows: one per client email (it keeps one row per email), and inbound
+// totals without routedTags, which their Xray bridge counts. Fronted bytes join every total: mtg dials past Xray.
+func mtprotoTrafficRows(deltas []mtproto.Traffic, fronted []mtproto.FrontedTraffic, routedTags map[string]bool) ([]*xray.Traffic, []*xray.ClientTraffic) {
 	clients := make(clientTrafficByEmail)
 	inboundUp := make(map[string]int64)
 	inboundDown := make(map[string]int64)
@@ -33,6 +33,10 @@ func mtprotoTrafficRows(deltas []mtproto.Traffic, routedTags map[string]bool) ([
 			inboundUp[d.Tag] += d.Up
 			inboundDown[d.Tag] += d.Down
 		}
+	}
+	for _, f := range fronted {
+		inboundUp[f.Tag] += f.Up
+		inboundDown[f.Tag] += f.Down
 	}
 
 	traffics := make([]*xray.Traffic, 0, len(inboundUp))
@@ -68,8 +72,8 @@ func (j *MtprotoJob) Run() {
 	mgr := mtproto.GetManager()
 	mgr.Reconcile(desired)
 
-	deltas, onlineEmails := mgr.CollectTraffic()
-	traffics, clientTraffics := mtprotoTrafficRows(deltas, routedTags)
+	deltas, fronted, onlineEmails := mgr.CollectTraffic()
+	traffics, clientTraffics := mtprotoTrafficRows(deltas, fronted, routedTags)
 
 	if len(traffics) > 0 || len(clientTraffics) > 0 {
 		if _, _, err := j.inboundService.AddTraffic(traffics, clientTraffics); err != nil {

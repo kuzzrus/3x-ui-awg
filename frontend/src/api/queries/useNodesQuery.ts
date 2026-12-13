@@ -75,6 +75,7 @@ export function useNodesQuery({ enabled = true }: { enabled?: boolean } = {}) {
 
   return {
     nodes,
+    nodesUpdatedAt: query.dataUpdatedAt,
     totals,
     loading: query.isFetching,
     fetched: query.data !== undefined || query.isError,
