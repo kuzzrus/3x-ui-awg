@@ -53,6 +53,72 @@ func TestDepletionSettingsAreIndependentAndSurviveLegacySaves(t *testing.T) {
 	}
 }
 
+// A removed client leaves sessions behind only in a protocol that the Xray core serves. The ones
+// that the panel serves outside it (MTProto, AmneziaWG, TUIC, NaiveProxy, Tproxy) have no core
+// session, and a WireGuard session ends with its peer, so a core restart there replaces a healthy
+// process for nothing.
+func TestRemovalLeavesXraySessionsByProtocol(t *testing.T) {
+	leaves := map[model.Protocol]bool{
+		model.VMESS: true, model.VLESS: true, model.Trojan: true, model.Shadowsocks: true,
+		model.Hysteria: true, model.MASQUE: true,
+		// These carry no panel clients, so nothing is ever removed from them; the default stands.
+		model.HTTP: true, model.Mixed: true, model.Tunnel: true, "tun": true,
+		model.WireGuard: false,
+		model.MTProto:   false, model.AmneziaWG: false, model.TUIC: false,
+		model.NaiveProxy: false, model.Tproxy: false,
+	}
+	requireVerdictForEveryProtocol(t, leaves)
+	for protocol, want := range leaves {
+		t.Run(string(protocol), func(t *testing.T) {
+			if got := removalLeavesXraySessions(&model.Inbound{Protocol: protocol, Enable: true}); got != want {
+				t.Errorf("enabled %s inbound: removalLeavesXraySessions = %t, want %t", protocol, got, want)
+			}
+			if removalLeavesXraySessions(&model.Inbound{Protocol: protocol}) {
+				t.Errorf("a disabled %s inbound has no live handler, yet removing its client asked for a core restart", protocol)
+			}
+		})
+	}
+}
+
+// The tick that depletes a client queues the core restart only for a plan on an inbound that the
+// core serves; the plans of a sidecar were applied to its own manager, and must not consume the
+// decision of a later plan in the same batch.
+func TestDepletionQueuesTheCoreRestartOnlyForXrayInbounds(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		protocols []model.Protocol
+		want      bool
+	}{
+		{"vless", []model.Protocol{model.VLESS}, true},
+		{"naiveproxy", []model.Protocol{model.NaiveProxy}, false},
+		{"tproxy", []model.Protocol{model.Tproxy}, false},
+		{"mtproto", []model.Protocol{model.MTProto}, false},
+		{"sidecars then vless", []model.Protocol{model.Tproxy, model.NaiveProxy, model.VLESS}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+			if err := (&SettingService{}).saveSetting(restartOnDepletedKey, "true"); err != nil {
+				t.Fatal(err)
+			}
+			wasPending := pendingXraySessionDrop.Swap(false)
+			t.Cleanup(func() { pendingXraySessionDrop.Store(wasPending) })
+
+			batch := newTrafficMutationBatch()
+			for i, protocol := range tc.protocols {
+				batch.localPlans = append(batch.localPlans, trafficLocalApplyPlan{
+					action:  trafficRemoveUser,
+					inbound: model.Inbound{Id: i + 1, Protocol: protocol, Enable: true},
+					email:   fmt.Sprintf("depleted-%d@test", i),
+				})
+			}
+			queueLocalDepletionRestart(batch)
+			if got := pendingXraySessionDrop.Load(); got != tc.want {
+				t.Fatalf("session drop queued = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCommittedLocalDepletionReplacesOnlyTheRunningCore(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake core is a shell script")

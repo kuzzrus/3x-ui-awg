@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"testing"
@@ -205,6 +206,45 @@ func testFrozenAttachSelectionFollowsFilter(t *testing.T) {
 	slices.Sort(emails)
 	if want := []string{email(2), email(4), email(5)}; !slices.Equal(emails, want) {
 		t.Fatalf("target clients = %v, want %v", emails, want)
+	}
+}
+
+// The attach dialogs take every protocol that carries panel clients, the NaiveProxy and Tproxy
+// sidecars included; an inbound without clients is refused, whether it is the source or a target.
+func TestAttachScopeByProtocol(t *testing.T) {
+	setupBulkDB(t)
+	db := database.GetDB()
+	attachable := map[model.Protocol]bool{
+		model.VMESS: true, model.VLESS: true, model.Trojan: true, model.Shadowsocks: true,
+		model.Hysteria: true, model.MTProto: true, model.WireGuard: true, model.AmneziaWG: true,
+		model.TUIC: true, model.MASQUE: true, model.NaiveProxy: true, model.Tproxy: true,
+		model.HTTP: false, model.Mixed: false, model.Tunnel: false, "tun": false,
+	}
+	requireVerdictForEveryProtocol(t, attachable)
+
+	partner := durableTestInbound(nil, "attach-scope-partner", 42600)
+	if err := db.Create(partner).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, protocol := range slices.Sorted(maps.Keys(attachable)) {
+		inbound := durableTestInbound(nil, "attach-scope-"+string(protocol), 42601+i)
+		inbound.Protocol = protocol
+		if err := db.Create(inbound).Error; err != nil {
+			t.Fatal(err)
+		}
+		_, asTarget := attachScope(db, 0, []int{inbound.Id})
+		_, asSource := attachScope(db, inbound.Id, []int{partner.Id})
+		for _, role := range []struct {
+			name string
+			err  error
+		}{{"target", asTarget}, {"source", asSource}} {
+			if attachable[protocol] && role.err != nil {
+				t.Errorf("%s inbound as %s: %v", protocol, role.name, role.err)
+			}
+			if !attachable[protocol] && role.err == nil {
+				t.Errorf("%s inbound as %s was accepted, but it carries no clients", protocol, role.name)
+			}
+		}
 	}
 }
 

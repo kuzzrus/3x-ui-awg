@@ -11,16 +11,14 @@ import (
 // credential, and only a new process ends the sessions that client still has open.
 var pendingXraySessionDrop atomic.Bool
 
+// removalLeavesXraySessions reports whether dropping a client's credential from this inbound
+// leaves sessions open in the Xray core. A protocol served outside Xray (MTProto, AmneziaWG,
+// TUIC, NaiveProxy, Tproxy) has none, and a WireGuard session ends with its peer.
 func removalLeavesXraySessions(inbound *model.Inbound) bool {
-	if !inbound.Enable {
+	if !inbound.Enable || servedOutsideXray(inbound.Protocol) {
 		return false
 	}
-	switch inbound.Protocol {
-	case model.MTProto, model.AmneziaWG, model.TUIC, model.WireGuard:
-		return false
-	default:
-		return true
-	}
+	return inbound.Protocol != model.WireGuard
 }
 
 func queueLocalDepletionRestart(batch *trafficMutationBatch) {
