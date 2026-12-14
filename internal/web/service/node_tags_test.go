@@ -140,7 +140,7 @@ func TestAgentRowFromBeforeTheTagsColumnReadsAsNoTags(t *testing.T) {
 	if err != nil || view.Tags == nil || len(view.Tags) != 0 {
 		t.Fatalf("view of a row with NULL tags = %#v, %v, want an empty list", view, err)
 	}
-	if nodes, err := svc.GetAll(); err != nil || len(nodes) != 1 {
-		t.Fatalf("GetAll = %d nodes, %v, want the row to load", len(nodes), err)
+	if nodes, err := svc.ListOperational(); err != nil || len(nodes) != 1 {
+		t.Fatalf("ListOperational = %d nodes, %v, want the row to load", len(nodes), err)
 	}
 }

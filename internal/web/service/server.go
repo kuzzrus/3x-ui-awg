@@ -1016,7 +1016,11 @@ func (s *ServerService) GetXrayVersions() ([]string, error) {
 }
 
 func (s *ServerService) StopXrayService() error {
-	err := s.xrayService.StopXray()
+	return s.stopXrayService(XrayOriginManual)
+}
+
+func (s *ServerService) stopXrayService(origin XrayOrigin) error {
+	err := s.xrayService.StopXrayFrom(origin)
 	if err != nil {
 		logger.Error("stop xray failed:", err)
 		return err
@@ -1099,7 +1103,11 @@ func (s *ServerService) GetRestartStatus() *RestartStatus {
 }
 
 func (s *ServerService) RestartXrayService() error {
-	err := s.xrayService.RestartXray(true)
+	return s.restartXrayService(XrayOriginManual)
+}
+
+func (s *ServerService) restartXrayService(origin XrayOrigin) error {
+	err := s.xrayService.RestartXrayFrom(true, origin)
 	if err != nil {
 		logger.Error("start xray failed:", err)
 		return err
@@ -1332,7 +1340,7 @@ func (s *ServerService) UpdateXray(version string) error {
 
 	if runtime.GOOS == "windows" {
 		// Windows cannot replace a running executable.
-		if err := s.StopXrayService(); err != nil {
+		if err := s.stopXrayService(XrayOriginBinaryUpdate); err != nil {
 			logger.Warning("failed to stop xray before update:", err)
 		}
 		_ = os.Remove(target)
@@ -1341,7 +1349,7 @@ func (s *ServerService) UpdateXray(version string) error {
 		return err
 	}
 
-	if err := s.xrayService.RestartXray(true); err != nil {
+	if err := s.xrayService.RestartXrayFrom(true, XrayOriginBinaryUpdate); err != nil {
 		logger.Error("start xray failed:", err)
 		return fmt.Errorf("xray %s is installed, but the restart failed: %w", version, err)
 	}
@@ -2034,21 +2042,24 @@ func (s *ServerService) ImportDB(file multipart.File, keepHostSettings bool) err
 		return common.NewErrorf("This file cannot be imported: %v", err)
 	}
 
+	var keptSettings hostBoundSnapshot
+	if keepHostSettings {
+		keptSettings = captureHostBoundSettings()
+	}
+	if err = checkSQLiteRestoreListeners(tempPath, keptSettings); err != nil {
+		return err
+	}
+
 	xrayStopped := true
 	defer func() {
 		if xrayStopped {
-			if errR := s.RestartXrayService(); errR != nil {
+			if errR := s.restartXrayService(XrayOriginDatabaseRestore); errR != nil {
 				logger.Warningf("Failed to restart Xray after DB import error: %v", errR)
 			}
 		}
 	}()
-	if errStop := s.StopXrayService(); errStop != nil {
+	if errStop := s.stopXrayService(XrayOriginDatabaseRestore); errStop != nil {
 		logger.Warningf("Failed to stop Xray before DB import: %v", errStop)
-	}
-
-	var keptSettings hostBoundSnapshot
-	if keepHostSettings {
-		keptSettings = captureHostBoundSettings()
 	}
 
 	if errClose := database.CloseDB(); errClose != nil {
@@ -2111,7 +2122,7 @@ func (s *ServerService) ImportDB(file multipart.File, keepHostSettings bool) err
 	s.inboundService.MigrateDB()
 
 	xrayStopped = false
-	if err = s.RestartXrayService(); err != nil {
+	if err = s.restartXrayService(XrayOriginDatabaseRestore); err != nil {
 		return common.NewErrorf("Imported DB but failed to start Xray: %v; the previous database was kept at %s", err, fallbackPath)
 	}
 
@@ -2318,21 +2329,24 @@ func (s *ServerService) restorePostgresDump(file multipart.File, keepHostSetting
 		return err
 	}
 
+	var keptSettings hostBoundSnapshot
+	if keepHostSettings {
+		keptSettings = captureHostBoundSettings()
+	}
+	if err := checkPgDumpRestoreListeners(bin, tempPath, keptSettings); err != nil {
+		return err
+	}
+
 	xrayStopped := true
 	defer func() {
 		if xrayStopped {
-			if errR := s.RestartXrayService(); errR != nil {
+			if errR := s.restartXrayService(XrayOriginDatabaseRestore); errR != nil {
 				logger.Warningf("Failed to restart Xray after DB restore error: %v", errR)
 			}
 		}
 	}()
-	if errStop := s.StopXrayService(); errStop != nil {
+	if errStop := s.stopXrayService(XrayOriginDatabaseRestore); errStop != nil {
 		logger.Warningf("Failed to stop Xray before DB restore: %v", errStop)
-	}
-
-	var keptSettings hostBoundSnapshot
-	if keepHostSettings {
-		keptSettings = captureHostBoundSettings()
 	}
 
 	if errClose := database.CloseDB(); errClose != nil {
@@ -2360,7 +2374,7 @@ func (s *ServerService) restorePostgresDump(file multipart.File, keepHostSetting
 	}
 
 	xrayStopped = false
-	if err := s.RestartXrayService(); err != nil {
+	if err := s.restartXrayService(XrayOriginDatabaseRestore); err != nil {
 		return common.NewErrorf("Restored DB but failed to start Xray: %v", err)
 	}
 	return nil
@@ -2395,21 +2409,24 @@ func (s *ServerService) migrateSQLiteIntoPostgres(file multipart.File, isSQLDump
 		return common.NewErrorf("This file cannot be imported: %v", err)
 	}
 
+	var keptSettings hostBoundSnapshot
+	if keepHostSettings {
+		keptSettings = captureHostBoundSettings()
+	}
+	if err := checkSQLiteRestoreListeners(dbPath, keptSettings); err != nil {
+		return err
+	}
+
 	xrayStopped := true
 	defer func() {
 		if xrayStopped {
-			if errR := s.RestartXrayService(); errR != nil {
+			if errR := s.restartXrayService(XrayOriginDatabaseRestore); errR != nil {
 				logger.Warningf("Failed to restart Xray after DB restore error: %v", errR)
 			}
 		}
 	}()
-	if errStop := s.StopXrayService(); errStop != nil {
+	if errStop := s.stopXrayService(XrayOriginDatabaseRestore); errStop != nil {
 		logger.Warningf("Failed to stop Xray before DB restore: %v", errStop)
-	}
-
-	var keptSettings hostBoundSnapshot
-	if keepHostSettings {
-		keptSettings = captureHostBoundSettings()
 	}
 
 	if errClose := database.CloseDB(); errClose != nil {
@@ -2431,7 +2448,7 @@ func (s *ServerService) migrateSQLiteIntoPostgres(file multipart.File, isSQLDump
 	}
 
 	xrayStopped = false
-	if err := s.RestartXrayService(); err != nil {
+	if err := s.restartXrayService(XrayOriginDatabaseRestore); err != nil {
 		return common.NewErrorf("Restored DB but failed to start Xray: %v", err)
 	}
 	return nil
@@ -2558,7 +2575,9 @@ type stagedGeofile struct {
 
 // restartXrayAfterGeofileUpdate is a seam: tests assert that an update which
 // installed nothing also restarted nothing.
-var restartXrayAfterGeofileUpdate = (*ServerService).RestartXrayService
+var restartXrayAfterGeofileUpdate = func(s *ServerService) error {
+	return s.restartXrayService(XrayOriginGeodataUpdate)
+}
 
 func (s *ServerService) UpdateGeofile(fileName string) error {
 	// Strict allowlist check to avoid writing uncontrolled files

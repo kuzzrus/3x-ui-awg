@@ -99,6 +99,10 @@ func run(root, outDir string) error {
 			AliasAllow: setOf("GeoKind"),
 		},
 		{
+			Path:        resolveRel(root, "internal/web/runtime"),
+			StructAllow: setOf("NodeSnapshotAttachment", "NodeSnapshotStructure", "NodeInboundTraffic", "NodeClientTraffic", "NodeTrafficSnapshotV1"),
+		},
+		{
 			Path: resolveRel(root, "internal/web/service"),
 			StructAllow: setOf(
 				"InboundOption",
@@ -112,6 +116,9 @@ func run(root, outDir string) error {
 				"ClientRenewalPreviewRequest",
 				"ClientRenewalPreview",
 				"ClientPageResponse",
+				"AttachCandidate",
+				"AttachCandidatePage",
+				"AttachSelectionResult",
 				"BulkAdjustResult",
 				"BulkAdjustReport",
 				"BulkExternalLinksResult",
@@ -142,6 +149,8 @@ func run(root, outDir string) error {
 				"HwidSlotStatus",
 				"ClientUsageHistory",
 				"ClientNodeUsage",
+				"SubBalancerWithProblems",
+				"SubBalancerProblem",
 			),
 			AliasAllow: setOf("ProcessState"),
 		},
@@ -151,7 +160,7 @@ func run(root, outDir string) error {
 		},
 		{
 			Path:        resolveRel(root, "internal/web/controller"),
-			StructAllow: setOf("TgBotCapabilities"),
+			StructAllow: setOf("TgBotCapabilities", "AttachJobStatus"),
 		},
 		{
 			Path:        resolveRel(root, "internal/amneziawg"),

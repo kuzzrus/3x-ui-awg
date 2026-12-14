@@ -25,17 +25,20 @@ func TestApplyPendingRestartReArmsFlagOnFailure(t *testing.T) {
 	if err := (&SettingService{}).saveSetting("xrayTemplateConfig", "{ not valid json"); err != nil {
 		t.Fatalf("seed template: %v", err)
 	}
+	stopped := isManuallyStopped.Swap(false)
+	pending := pendingXrayRestart.Swap(nil)
+	reconcile := isNeedXrayReconcile.Swap(false)
 	t.Cleanup(func() {
-		isManuallyStopped.Store(false)
-		isNeedXrayRestart.Store(false)
+		isManuallyStopped.Store(stopped)
+		pendingXrayRestart.Store(pending)
+		isNeedXrayReconcile.Store(reconcile)
 	})
-	isManuallyStopped.Store(false)
 
 	svc := &XrayService{}
-	svc.SetToNeedRestart()
+	svc.SetToNeedRestartFrom(XrayOriginTrafficAccounting)
 	svc.ApplyPendingRestart()
 
-	if !isNeedXrayRestart.Load() {
+	if trigger := pendingXrayRestart.Load(); trigger == nil || *trigger != XrayOriginTrafficAccounting {
 		t.Fatal("a failed restart must re-arm the need-restart flag so the pending config change is retried")
 	}
 }
@@ -55,16 +58,16 @@ func resetAmneziawgRelayResyncState() {
 func TestScheduleAmneziaWGRelayResyncSetsNeedRestartFlagImmediately(t *testing.T) {
 	resetAmneziawgRelayResyncState()
 	t.Cleanup(func() {
-		isNeedXrayRestart.Store(false)
+		pendingXrayRestart.Store(nil)
 		resetAmneziawgRelayResyncState()
 	})
-	isNeedXrayRestart.Store(false)
+	pendingXrayRestart.Store(nil)
 
 	(&XrayService{}).ScheduleAmneziaWGRelayResync()
 
 	// Must be set synchronously -- a caller checking right after this call
 	// must already see the pending change, not only once the timer fires.
-	if !isNeedXrayRestart.Load() {
+	if pendingXrayRestart.Load() == nil {
 		t.Fatal("expected the need-restart flag to be set immediately, not only once the debounce timer fires")
 	}
 }
@@ -74,7 +77,7 @@ func TestScheduleAmneziaWGRelayResyncSetsNeedRestartFlagImmediately(t *testing.T
 func TestScheduleAmneziaWGRelayResyncCoalescesRapidCalls(t *testing.T) {
 	resetAmneziawgRelayResyncState()
 	t.Cleanup(func() {
-		isNeedXrayRestart.Store(false)
+		pendingXrayRestart.Store(nil)
 		resetAmneziawgRelayResyncState()
 	})
 
@@ -113,7 +116,7 @@ func TestScheduleAmneziaWGRelayResyncFiresAfterDelay(t *testing.T) {
 	origDelay, origFire := amneziawgRelayResyncDelay, amneziawgRelayResyncFire
 	t.Cleanup(func() {
 		amneziawgRelayResyncDelay, amneziawgRelayResyncFire = origDelay, origFire
-		isNeedXrayRestart.Store(false)
+		pendingXrayRestart.Store(nil)
 		resetAmneziawgRelayResyncState()
 	})
 	amneziawgRelayResyncDelay = 10 * time.Millisecond
@@ -138,7 +141,7 @@ func TestScheduleAmneziaWGRelayResyncFiresAfterDelay(t *testing.T) {
 func TestScheduleAmneziaWGRelayResyncRateLimitsRepeatedCalls(t *testing.T) {
 	resetAmneziawgRelayResyncState()
 	t.Cleanup(func() {
-		isNeedXrayRestart.Store(false)
+		pendingXrayRestart.Store(nil)
 		resetAmneziawgRelayResyncState()
 	})
 	amneziawgRelayResyncMu.Lock()

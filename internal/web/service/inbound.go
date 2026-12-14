@@ -36,6 +36,7 @@ import (
 )
 
 type InboundService struct {
+	snapshotMerges  map[int]*nodeMergeCache
 	clientService   ClientService
 	fallbackService FallbackService
 	// FromNodeSync marks a master push: the row was validated where the operator
@@ -192,7 +193,15 @@ func normalizeInboundShareAddressColumns(tx *gorm.DB) error {
 
 // GetInbounds retrieves all inbounds for a specific user with client stats.
 func (s *InboundService) GetInbounds(userId int) ([]*model.Inbound, error) {
-	db := database.GetDB()
+	inbounds, err := s.getInboundsFromDB(database.GetDB(), userId)
+	if err != nil {
+		return nil, err
+	}
+	s.annotateLocalOriginGuid(inbounds)
+	return inbounds, nil
+}
+
+func (s *InboundService) getInboundsFromDB(db *gorm.DB, userId int) ([]*model.Inbound, error) {
 	var inbounds []*model.Inbound
 	err := db.Model(model.Inbound{}).Where("user_id = ?", userId).Order("id ASC").Find(&inbounds).Error
 	if err == nil {
@@ -203,7 +212,6 @@ func (s *InboundService) GetInbounds(userId int) ([]*model.Inbound, error) {
 	}
 	s.enrichClientStats(db, inbounds)
 	s.annotateFallbackParents(db, inbounds)
-	s.annotateLocalOriginGuid(inbounds)
 	return inbounds, nil
 }
 
@@ -2424,6 +2432,15 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 				postCommitApply = func() {
 					if runningInbound != nil && applyInboundUserOps(rt, runningInbound, runtimeInbound) {
 						return
+					}
+					// Removed first, a handler whose replacement the core's API cannot
+					// take would leave the inbound down until the restart.
+					if checker, ok := rt.(interface{ CheckAddInbound(*model.Inbound) error }); ok && runtimeInbound != nil {
+						if err2 := checker.CheckAddInbound(runtimeInbound); err2 != nil {
+							logger.Warning("Inbound", oldInbound.Tag, "cannot be replaced on", rt.Name(), "without a restart:", err2)
+							needRestart = true
+							return
+						}
 					}
 					if err2 := rt.DelInbound(context.Background(), &oldSnapshot); err2 == nil {
 						logger.Debug("Old inbound deleted on", rt.Name(), ":", tag)

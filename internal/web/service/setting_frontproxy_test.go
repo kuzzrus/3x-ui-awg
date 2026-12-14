@@ -2,6 +2,7 @@ package service
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/frontproxy"
@@ -60,7 +61,7 @@ func TestValidateFrontProxySettingsAcceptsEveryDecoyMode(t *testing.T) {
 // has nothing to fall back to on read.
 func TestAllSettingFieldsAreStorable(t *testing.T) {
 	for _, field := range reflect_util.GetFields(reflect.TypeFor[entity.AllSetting]()) {
-		key := field.Tag.Get("json")
+		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if key == "" {
 			t.Errorf("%s has no json tag, so UpdateAllSetting would store it under an empty key", field.Name)
 			continue

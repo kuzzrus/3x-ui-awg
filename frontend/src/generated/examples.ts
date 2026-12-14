@@ -52,6 +52,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "expireDiff": 0,
     "externalSubUserAgent": "",
     "externalTrafficInformEnable": false,
+    "externalTrafficInformInterval": 5,
     "externalTrafficInformURI": "",
     "frontProxyAcmeFirewall": false,
     "frontProxyCertMode": "",
@@ -90,6 +91,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "networkTrafficInterface": "eth0",
     "networkTrafficMode": "legacy",
     "nodeDownThreshold": 1,
+    "nodeTrafficFetchTimeout": 4,
     "outboundDownThreshold": 1,
     "pageSize": 0,
     "panelOutbound": "",
@@ -99,6 +101,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "publicIpv6Override": "",
     "realityScanCandidates": "",
     "remarkTemplate": "",
+    "restartXrayOnClientDepleted": null,
     "restartXrayOnClientDisable": false,
     "sessionMaxAge": 1,
     "smtpCpu": 0,
@@ -266,6 +269,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "expireDiff": 0,
     "externalSubUserAgent": "",
     "externalTrafficInformEnable": false,
+    "externalTrafficInformInterval": 5,
     "externalTrafficInformURI": "",
     "frontProxyAcmeFirewall": false,
     "frontProxyCertMode": "",
@@ -314,6 +318,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "networkTrafficInterface": "eth0",
     "networkTrafficMode": "legacy",
     "nodeDownThreshold": 1,
+    "nodeTrafficFetchTimeout": 4,
     "outboundDownThreshold": 1,
     "pageSize": 0,
     "panelOutbound": "",
@@ -323,6 +328,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "publicIpv6Override": "",
     "realityScanCandidates": "",
     "remarkTemplate": "",
+    "restartXrayOnClientDepleted": null,
     "restartXrayOnClientDisable": false,
     "sessionMaxAge": 1,
     "smtpCpu": 0,
@@ -512,6 +518,46 @@ export const EXAMPLES: Record<string, unknown> = {
     "name": "central-panel-a",
     "scope": "admin",
     "token": "new-token-string"
+  },
+  "AttachCandidate": {
+    "alreadyAttached": false,
+    "comment": "Example client",
+    "email": "alice@example.test",
+    "enable": true,
+    "group": "staff",
+    "id": 1,
+    "inScope": true
+  },
+  "AttachCandidatePage": {
+    "eligible": 118,
+    "groups": [
+      "staff"
+    ],
+    "items": [
+      {
+        "alreadyAttached": false,
+        "comment": "Example client",
+        "email": "alice@example.test",
+        "enable": true,
+        "group": "staff",
+        "id": 1,
+        "inScope": true
+      }
+    ],
+    "maxId": 0,
+    "scopeToken": "",
+    "total": 120
+  },
+  "AttachJobStatus": {
+    "ended": "2025-01-01T00:00:00Z",
+    "error": "",
+    "result": null,
+    "running": false
+  },
+  "AttachSelectionResult": {
+    "attached": 9997,
+    "errors": 0,
+    "skipped": 0
   },
   "Blocker": {
     "code": "tools",
@@ -1208,6 +1254,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "netDown": 2097152,
     "netUp": 1048576,
     "onlineCount": 3,
+    "onlineTotalCount": 7,
     "outboundTag": "",
     "panelVersion": "v3.x.x",
     "parentGuid": "",
@@ -1241,6 +1288,22 @@ export const EXAMPLES: Record<string, unknown> = {
     "xrayState": "",
     "xrayVersion": "25.10.31"
   },
+  "NodeClientTraffic": {
+    "down": 2097152,
+    "email": "user1",
+    "enable": true,
+    "expiryTime": 1735689600000,
+    "id": 14825,
+    "inboundId": 1,
+    "lastOnline": 1735680000000,
+    "reset": 0,
+    "resetCount": 0,
+    "resetDay": 0,
+    "resetMax": 0,
+    "resetWeekday": 0,
+    "total": 10737418240,
+    "up": 1048576
+  },
   "NodeDecoy": {
     "cert": "auto",
     "certFile": "",
@@ -1270,6 +1333,11 @@ export const EXAMPLES: Record<string, unknown> = {
     "certNotAfter": 1800000000,
     "message": "",
     "state": "running"
+  },
+  "NodeInboundTraffic": {
+    "down": 0,
+    "id": 1,
+    "up": 0
   },
   "NodeMutationRequest": {
     "address": "",
@@ -1312,6 +1380,57 @@ export const EXAMPLES: Record<string, unknown> = {
     "name": "tor",
     "state": "running"
   },
+  "NodeSnapshotAttachment": {
+    "email": "user1",
+    "inboundId": 1
+  },
+  "NodeSnapshotStructure": {
+    "attachments": [
+      {
+        "email": "user1",
+        "inboundId": 1
+      }
+    ],
+    "inbounds": [
+      null
+    ]
+  },
+  "NodeTrafficSnapshotV1": {
+    "activeInboundTree": {},
+    "clients": [
+      {
+        "down": 2097152,
+        "email": "user1",
+        "enable": true,
+        "expiryTime": 1735689600000,
+        "id": 14825,
+        "inboundId": 1,
+        "lastOnline": 1735680000000,
+        "reset": 0,
+        "resetCount": 0,
+        "resetDay": 0,
+        "resetMax": 0,
+        "resetWeekday": 0,
+        "total": 10737418240,
+        "up": 1048576
+      }
+    ],
+    "inboundTraffic": [
+      {
+        "down": 0,
+        "id": 1,
+        "up": 0
+      }
+    ],
+    "lastOnlineMap": {},
+    "onlineEmails": [
+      ""
+    ],
+    "onlineTree": {},
+    "revision": "0000000000000000000000000000000000000000000000000000000000000001",
+    "structure": null,
+    "version": 1
+  },
   "NodeView": {
     "activeCount": 20,
     "address": "node.example.com",
@@ -1345,6 +1464,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "enable": true,
     "guid": "node-guid",
     "hasApiToken": true,
+    "heartbeatAgeMillis": 1250,
     "id": 1,
     "inboundCount": 3,
     "inboundSyncMode": "all",
@@ -1360,6 +1480,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "netDown": 1048576,
     "netUp": 2097152,
     "onlineCount": 5,
+    "onlineTotalCount": 9,
     "outboundTag": "direct",
     "panelVersion": "v3.x.x",
     "parentGuid": "",
@@ -1607,6 +1728,41 @@ export const EXAMPLES: Record<string, unknown> = {
     "memberWeights": {},
     "nodeIds": [
       2
+    ],
+    "remark": "auto-fastest",
+    "sortOrder": 1,
+    "strategy": "random",
+    "updatedAt": 1710000000000
+  },
+  "SubBalancerProblem": {
+    "code": "unknown_inbound",
+    "detail": "amneziawg",
+    "inboundIds": [
+      7,
+      9
+    ]
+  },
+  "SubBalancerWithProblems": {
+    "createdAt": 1710000000000,
+    "enabled": true,
+    "id": 1,
+    "inboundIds": [
+      1,
+      3
+    ],
+    "memberWeights": {},
+    "nodeIds": [
+      2
+    ],
+    "problems": [
+      {
+        "code": "unknown_inbound",
+        "detail": "amneziawg",
+        "inboundIds": [
+          7,
+          9
+        ]
+      }
     ],
     "remark": "auto-fastest",
     "sortOrder": 1,

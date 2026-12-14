@@ -13,6 +13,7 @@ func TestMtprotoTrafficRows(t *testing.T) {
 	tests := []struct {
 		name         string
 		deltas       []mtproto.Traffic
+		fronted      []mtproto.FrontedTraffic
 		routedTags   map[string]bool
 		wantClients  []xray.ClientTraffic
 		wantInbounds []xray.Traffic
@@ -51,13 +52,37 @@ func TestMtprotoTrafficRows(t *testing.T) {
 				{IsInbound: true, Tag: "in-a", Up: 100, Down: 200},
 			},
 		},
+		// Fronted bytes leave through mtg's own dialer, never through the Xray bridge,
+		// so a routed inbound has to count them here or nothing counts them at all.
+		{
+			name: "fronted bytes join the total of a direct and of a routed inbound and belong to no client",
+			deltas: []mtproto.Traffic{
+				{Tag: "direct", Email: "alice@x", Up: 1, Down: 2},
+				{Tag: "direct", Email: "bob@x", Up: 10, Down: 20},
+				{Tag: "routed", Email: "carol@x", Up: 100, Down: 200},
+			},
+			fronted: []mtproto.FrontedTraffic{
+				{Tag: "direct", Up: 1000, Down: 2000},
+				{Tag: "routed", Up: 10000, Down: 20000},
+			},
+			routedTags: map[string]bool{"routed": true},
+			wantClients: []xray.ClientTraffic{
+				{Email: "alice@x", Up: 1, Down: 2},
+				{Email: "bob@x", Up: 10, Down: 20},
+				{Email: "carol@x", Up: 100, Down: 200},
+			},
+			wantInbounds: []xray.Traffic{
+				{IsInbound: true, Tag: "direct", Up: 1011, Down: 2022},
+				{IsInbound: true, Tag: "routed", Up: 10000, Down: 20000},
+			},
+		},
 		{
 			name: "no deltas",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			inbounds, clients := mtprotoTrafficRows(tc.deltas, tc.routedTags)
+			inbounds, clients := mtprotoTrafficRows(tc.deltas, tc.fronted, tc.routedTags)
 
 			if got := derefAll(clients); !slices.Equal(got, tc.wantClients) {
 				t.Errorf("client rows = %+v, want %+v", got, tc.wantClients)

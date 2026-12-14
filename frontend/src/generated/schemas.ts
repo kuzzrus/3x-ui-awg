@@ -204,6 +204,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformEnable": {
         "type": "boolean"
       },
+      "externalTrafficInformInterval": {
+        "example": 5,
+        "type": "integer"
+      },
       "externalTrafficInformURI": {
         "type": "string"
       },
@@ -334,6 +338,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
+      "nodeTrafficFetchTimeout": {
+        "example": 4,
+        "type": "integer"
+      },
       "outboundDownThreshold": {
         "maximum": 100,
         "minimum": 1,
@@ -367,6 +375,10 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "remarkTemplate": {
         "type": "string"
+      },
+      "restartXrayOnClientDepleted": {
+        "nullable": true,
+        "type": "boolean"
       },
       "restartXrayOnClientDisable": {
         "type": "boolean"
@@ -867,6 +879,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "expireDiff",
       "externalSubUserAgent",
       "externalTrafficInformEnable",
+      "externalTrafficInformInterval",
       "externalTrafficInformURI",
       "frontProxyAcmeFirewall",
       "frontProxyCertMode",
@@ -905,6 +918,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "networkTrafficInterface",
       "networkTrafficMode",
       "nodeDownThreshold",
+      "nodeTrafficFetchTimeout",
       "outboundDownThreshold",
       "pageSize",
       "panelOutbound",
@@ -1117,6 +1131,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformEnable": {
         "type": "boolean"
       },
+      "externalTrafficInformInterval": {
+        "example": 5,
+        "type": "integer"
+      },
       "externalTrafficInformURI": {
         "type": "string"
       },
@@ -1277,6 +1295,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
+      "nodeTrafficFetchTimeout": {
+        "example": 4,
+        "type": "integer"
+      },
       "outboundDownThreshold": {
         "maximum": 100,
         "minimum": 1,
@@ -1310,6 +1332,10 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "remarkTemplate": {
         "type": "string"
+      },
+      "restartXrayOnClientDepleted": {
+        "nullable": true,
+        "type": "boolean"
       },
       "restartXrayOnClientDisable": {
         "type": "boolean"
@@ -1810,6 +1836,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "expireDiff",
       "externalSubUserAgent",
       "externalTrafficInformEnable",
+      "externalTrafficInformInterval",
       "externalTrafficInformURI",
       "frontProxyAcmeFirewall",
       "frontProxyCertMode",
@@ -1858,6 +1885,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "networkTrafficInterface",
       "networkTrafficMode",
       "nodeDownThreshold",
+      "nodeTrafficFetchTimeout",
       "outboundDownThreshold",
       "pageSize",
       "panelOutbound",
@@ -2129,6 +2157,140 @@ export const SCHEMAS: Record<string, unknown> = {
       "id",
       "name",
       "scope"
+    ],
+    "type": "object"
+  },
+  "AttachCandidate": {
+    "properties": {
+      "alreadyAttached": {
+        "example": false,
+        "type": "boolean"
+      },
+      "comment": {
+        "example": "Example client",
+        "type": "string"
+      },
+      "email": {
+        "example": "alice@example.test",
+        "type": "string"
+      },
+      "enable": {
+        "example": true,
+        "type": "boolean"
+      },
+      "group": {
+        "example": "staff",
+        "type": "string"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "inScope": {
+        "example": true,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "alreadyAttached",
+      "comment",
+      "email",
+      "enable",
+      "group",
+      "id",
+      "inScope"
+    ],
+    "type": "object"
+  },
+  "AttachCandidatePage": {
+    "properties": {
+      "eligible": {
+        "example": 118,
+        "format": "int64",
+        "type": "integer"
+      },
+      "groups": {
+        "example": [
+          "staff"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/components/schemas/AttachCandidate"
+        },
+        "type": "array"
+      },
+      "maxId": {
+        "type": "integer"
+      },
+      "scopeToken": {
+        "type": "string"
+      },
+      "total": {
+        "example": 120,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "eligible",
+      "groups",
+      "items",
+      "total"
+    ],
+    "type": "object"
+  },
+  "AttachJobStatus": {
+    "properties": {
+      "ended": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      },
+      "result": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AttachSelectionResult"
+          }
+        ],
+        "nullable": true
+      },
+      "running": {
+        "example": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "ended",
+      "running"
+    ],
+    "type": "object"
+  },
+  "AttachSelectionResult": {
+    "properties": {
+      "attached": {
+        "example": 9997,
+        "type": "integer"
+      },
+      "errors": {
+        "example": 0,
+        "type": "integer"
+      },
+      "skipped": {
+        "example": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "attached",
+      "errors",
+      "skipped"
     ],
     "type": "object"
   },
@@ -4597,6 +4759,11 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 3,
         "type": "integer"
       },
+      "onlineTotalCount": {
+        "description": "OnlineTotalCount also counts clients on inbounds this panel does not sync.",
+        "example": 7,
+        "type": "integer"
+      },
       "outboundTag": {
         "type": "string"
       },
@@ -4729,6 +4896,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "netDown",
       "netUp",
       "onlineCount",
+      "onlineTotalCount",
       "outboundTag",
       "panelVersion",
       "pinnedCertSha256",
@@ -4746,6 +4914,83 @@ export const SCHEMAS: Record<string, unknown> = {
       "xrayError",
       "xrayState",
       "xrayVersion"
+    ],
+    "type": "object"
+  },
+  "NodeClientTraffic": {
+    "properties": {
+      "down": {
+        "example": 2097152,
+        "format": "int64",
+        "type": "integer"
+      },
+      "email": {
+        "example": "user1",
+        "type": "string"
+      },
+      "enable": {
+        "example": true,
+        "type": "boolean"
+      },
+      "expiryTime": {
+        "example": 1735689600000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "example": 14825,
+        "type": "integer"
+      },
+      "inboundId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "lastOnline": {
+        "example": 1735680000000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "reset": {
+        "type": "integer"
+      },
+      "resetCount": {
+        "type": "integer"
+      },
+      "resetDay": {
+        "type": "integer"
+      },
+      "resetMax": {
+        "type": "integer"
+      },
+      "resetWeekday": {
+        "type": "integer"
+      },
+      "total": {
+        "example": 10737418240,
+        "format": "int64",
+        "type": "integer"
+      },
+      "up": {
+        "example": 1048576,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "down",
+      "email",
+      "enable",
+      "expiryTime",
+      "id",
+      "inboundId",
+      "lastOnline",
+      "reset",
+      "resetCount",
+      "resetDay",
+      "resetMax",
+      "resetWeekday",
+      "total",
+      "up"
     ],
     "type": "object"
   },
@@ -4882,6 +5127,28 @@ export const SCHEMAS: Record<string, unknown> = {
       "certNotAfter",
       "message",
       "state"
+    ],
+    "type": "object"
+  },
+  "NodeInboundTraffic": {
+    "properties": {
+      "down": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "up": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "down",
+      "id",
+      "up"
     ],
     "type": "object"
   },
@@ -5058,6 +5325,124 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "NodeSnapshotAttachment": {
+    "properties": {
+      "email": {
+        "example": "user1",
+        "type": "string"
+      },
+      "inboundId": {
+        "example": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "email",
+      "inboundId"
+    ],
+    "type": "object"
+  },
+  "NodeSnapshotStructure": {
+    "properties": {
+      "attachments": {
+        "items": {
+          "$ref": "#/components/schemas/NodeSnapshotAttachment"
+        },
+        "type": "array"
+      },
+      "inbounds": {
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Inbound"
+            }
+          ],
+          "nullable": true
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "attachments",
+      "inbounds"
+    ],
+    "type": "object"
+  },
+  "NodeTrafficSnapshotV1": {
+    "description": "NodeTrafficSnapshotV1 carries complete counters every tick; only unchanged structure is omitted.",
+    "properties": {
+      "activeInboundTree": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": "object"
+      },
+      "clients": {
+        "items": {
+          "$ref": "#/components/schemas/NodeClientTraffic"
+        },
+        "type": "array"
+      },
+      "inboundTraffic": {
+        "items": {
+          "$ref": "#/components/schemas/NodeInboundTraffic"
+        },
+        "type": "array"
+      },
+      "lastOnlineMap": {
+        "additionalProperties": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "type": "object"
+      },
+      "onlineEmails": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "onlineTree": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": "object"
+      },
+      "revision": {
+        "example": "0000000000000000000000000000000000000000000000000000000000000001",
+        "type": "string"
+      },
+      "structure": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NodeSnapshotStructure"
+          }
+        ],
+        "nullable": true
+      },
+      "version": {
+        "example": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "activeInboundTree",
+      "clients",
+      "inboundTraffic",
+      "lastOnlineMap",
+      "onlineEmails",
+      "onlineTree",
+      "revision",
+      "version"
+    ],
+    "type": "object"
+  },
   "NodeView": {
     "description": "NodeView is the browser/API read contract for nodes. Credentials are\nwrite-only: responses expose only whether a node has a token configured.",
     "properties": {
@@ -5125,6 +5510,12 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": true,
         "type": "boolean"
       },
+      "heartbeatAgeMillis": {
+        "example": 1250,
+        "format": "int64",
+        "nullable": true,
+        "type": "integer"
+      },
       "id": {
         "example": 1,
         "type": "integer"
@@ -5182,6 +5573,10 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "onlineCount": {
         "example": 5,
+        "type": "integer"
+      },
+      "onlineTotalCount": {
+        "example": 9,
         "type": "integer"
       },
       "outboundTag": {
@@ -5309,6 +5704,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "netDown",
       "netUp",
       "onlineCount",
+      "onlineTotalCount",
       "outboundTag",
       "panelVersion",
       "pinnedCertSha256",
@@ -6198,6 +6594,122 @@ export const SCHEMAS: Record<string, unknown> = {
       "enabled",
       "id",
       "inboundIds",
+      "remark",
+      "sortOrder",
+      "strategy",
+      "updatedAt"
+    ],
+    "type": "object"
+  },
+  "SubBalancerProblem": {
+    "description": "SubBalancerProblem is one reason a balancer cannot emit what an operator expects.\nAdvisories never change the emitted config, and per-client losses are out of scope.",
+    "properties": {
+      "code": {
+        "example": "unknown_inbound",
+        "type": "string"
+      },
+      "detail": {
+        "example": "amneziawg",
+        "type": "string"
+      },
+      "inboundIds": {
+        "example": [
+          7,
+          9
+        ],
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "code"
+    ],
+    "type": "object"
+  },
+  "SubBalancerWithProblems": {
+    "description": "SubBalancerWithProblems embeds the row by value so it marshals flat; Problems is\nalways non-nil so the response shape is stable.",
+    "properties": {
+      "createdAt": {
+        "example": 1710000000000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "enabled": {
+        "description": "No gorm default:true — a bool default makes an explicit false at insert\ncollapse back to the column default (zero value is skipped).",
+        "example": true,
+        "type": "boolean"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "inboundIds": {
+        "example": [
+          1,
+          3
+        ],
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "memberWeights": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "description": "inboundId -\u003e leastLoad weight, 1.0 when absent; xray ignores costs on every other strategy.\nThe inbounds of a node weigh 1 unless they are also picked one by one.",
+        "type": "object"
+      },
+      "nodeIds": {
+        "description": "A node stands for the subscriber's inbounds on it as they are when the subscription is built, so\none added later joins without an edit. An inbound picked both ways is one member.",
+        "example": [
+          2
+        ],
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "problems": {
+        "items": {
+          "$ref": "#/components/schemas/SubBalancerProblem"
+        },
+        "type": "array"
+      },
+      "remark": {
+        "example": "auto-fastest",
+        "maxLength": 256,
+        "type": "string"
+      },
+      "sortOrder": {
+        "example": 1,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "strategy": {
+        "enum": [
+          "leastLoad",
+          "leastPing",
+          "random",
+          "roundRobin"
+        ],
+        "example": "random",
+        "type": "string"
+      },
+      "updatedAt": {
+        "example": 1710000000000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "createdAt",
+      "enabled",
+      "id",
+      "inboundIds",
+      "problems",
       "remark",
       "sortOrder",
       "strategy",
