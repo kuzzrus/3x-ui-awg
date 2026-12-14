@@ -49,19 +49,19 @@ func ApplyHotWith(process *Process, newCfg *Config, restartToDropUsers func(*Hot
 	// Removals first so changed handlers and port swaps never collide with
 	// the additions that follow.
 	for _, u := range diff.RemovedUsers {
-		if err := hotAPI.RemoveUser(u.Tag, u.Email); err != nil && !IsMissingHandlerErr(err) {
+		if err := hotAPI.RemoveUser(u.Tag, u.Email); err != nil && !UserRemovalConfirmed(err) {
 			logger.Info("hot apply: remove user [", u.Email, "] from [", u.Tag, "] failed:", err)
 			return false
 		}
 	}
 	for _, tag := range diff.RemovedInboundTags {
-		if err := hotAPI.DelInbound(tag); err != nil && !IsMissingHandlerErr(err) {
+		if err := hotAPI.DelInbound(tag); err != nil && !HandlerRemovalConfirmed(err) {
 			logger.Info("hot apply: remove inbound [", tag, "] failed:", err)
 			return false
 		}
 	}
 	for _, tag := range diff.RemovedOutboundTags {
-		if err := hotAPI.DelOutbound(tag); err != nil && !IsMissingHandlerErr(err) {
+		if err := hotAPI.DelOutbound(tag); err != nil && !HandlerRemovalConfirmed(err) {
 			logger.Info("hot apply: remove outbound [", tag, "] failed:", err)
 			return false
 		}
@@ -115,7 +115,7 @@ func addUserReconciling(api *XrayAPI, u UserOp) error {
 	if err == nil || !IsUserExistsErr(err) {
 		return err
 	}
-	if delErr := api.RemoveUser(u.Tag, u.Email); delErr != nil && !IsMissingHandlerErr(delErr) {
+	if delErr := api.RemoveUser(u.Tag, u.Email); delErr != nil && !UserRemovalConfirmed(delErr) {
 		return delErr
 	}
 	return api.AddUser(u.Protocol, u.Tag, u.User)
@@ -134,7 +134,7 @@ func addInboundReconciling(api *XrayAPI, inbound []byte) error {
 	if jsonErr := json.Unmarshal(inbound, &meta); jsonErr != nil || meta.Tag == "" {
 		return err
 	}
-	if delErr := api.DelInbound(meta.Tag); delErr != nil && !IsMissingHandlerErr(delErr) {
+	if delErr := api.DelInbound(meta.Tag); delErr != nil && !HandlerRemovalConfirmed(delErr) {
 		return delErr
 	}
 	return api.AddInbound(inbound)
@@ -152,7 +152,7 @@ func addOutboundReconciling(api *XrayAPI, outbound []byte) error {
 	if jsonErr := json.Unmarshal(outbound, &meta); jsonErr != nil || meta.Tag == "" {
 		return err
 	}
-	if delErr := api.DelOutbound(meta.Tag); delErr != nil && !IsMissingHandlerErr(delErr) {
+	if delErr := api.DelOutbound(meta.Tag); delErr != nil && !HandlerRemovalConfirmed(delErr) {
 		return delErr
 	}
 	return api.AddOutbound(outbound)

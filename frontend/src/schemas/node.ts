@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  NodeFleetCountsSchema,
+  NodeMasterViewSchema,
+  NodeOnlineObservationSchema,
+  NodeTelemetrySchema,
+} from '@/generated/zod';
 
 export const MAX_NODE_TAGS = 16;
 export const MAX_NODE_TAG_LENGTH = 32;
@@ -38,6 +44,7 @@ export const NodeRecordSchema = z
     hasApiToken: z.boolean().optional(),
     enable: z.boolean().optional(),
     status: z.string().optional(),
+    configDirty: z.boolean().optional(),
     latencyMs: z.number().optional(),
     cpuPct: z.number().optional(),
     memPct: z.number().optional(),
@@ -48,11 +55,13 @@ export const NodeRecordSchema = z
     panelVersion: z.string().optional(),
     uptimeSecs: z.number().optional(),
     unavailableMetrics: z.array(z.string()).optional(),
+    telemetry: NodeTelemetrySchema.optional(),
     inboundCount: z.number().optional(),
     clientCount: z.number().optional(),
     onlineCount: z.number().optional(),
     // Clients online on the node itself, including inbounds this panel does not sync.
     onlineTotalCount: z.number().optional(),
+    onlineObservation: NodeOnlineObservationSchema.nullish(),
     activeCount: z.number().optional(),
     disabledCount: z.number().optional(),
     depletedCount: z.number().optional(),
@@ -111,6 +120,11 @@ export const NodeRecordSchema = z
   .loose();
 
 export const NodeListSchema = z.array(NodeRecordSchema);
+export const NodeOverviewSchema = z.object({
+  nodes: NodeListSchema,
+  master: NodeMasterViewSchema,
+  fleet: NodeFleetCountsSchema,
+});
 
 // A static site, a zip, that agent nodes can serve as their decoy: the panel keeps it and sends it to the node.
 export const DecoySiteSchema = z

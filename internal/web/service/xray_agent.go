@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/amneziawg"
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -12,11 +14,12 @@ import (
 // GetAgentConfig is the whole Xray config an agent node runs: the template with the rules and outbounds
 // its tags pick, the subscription outbounds and its own enabled inbounds, and nothing only the master can serve.
 func (s *XrayService) GetAgentConfig(nodeID int) (*xray.Config, error) {
-	tags, err := s.nodeService.AgentTags(nodeID)
+	tags, err := (&NodeService{}).AgentTags(nodeID)
 	if err != nil {
 		return nil, err
 	}
-	xrayConfig, left, err := s.newConfigFromTemplate(configScope{agent: true, tags: tags})
+	db := database.GetDB()
+	xrayConfig, left, templateConfig, err := s.newConfigFromTemplate(db, configScope{agent: true, tags: tags})
 	if err != nil {
 		return nil, err
 	}
@@ -31,14 +34,21 @@ func (s *XrayService) GetAgentConfig(nodeID int) (*xray.Config, error) {
 		if !inbound.Enable || !isAgentEligibleProtocol(inbound.Protocol) {
 			continue
 		}
-		inboundConfig, _, err := s.renderInboundConfig(inbound)
+		// A restored/hand-edited unsafe row is left out, not allowed to take the agent's whole config down.
+		if err := validateShadowsocksReality(inbound); err != nil {
+			logger.Warningf("Agent config: skipping inbound %d: %v", inbound.Id, err)
+			continue
+		}
+		inboundConfig, _, err := s.renderInboundConfig(db, inbound)
 		if err != nil {
 			return nil, err
 		}
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 	xrayConfig.InboundConfigs = dropInboundsRefusedByXDrive(xrayConfig.InboundConfigs)
-	mergeActiveSubscriptionOutbounds(xrayConfig)
+	if err := mergeActiveSubscriptionOutbounds(db, xrayConfig, templateConfig, false); err != nil {
+		return nil, err
+	}
 	// An agent hosts no tunnel, so a subscribed amneziawg outbound goes inert like the template's.
 	if err := inertAmneziaWGOutbounds(xrayConfig); err != nil {
 		return nil, err

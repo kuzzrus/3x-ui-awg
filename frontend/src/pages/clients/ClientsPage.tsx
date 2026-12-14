@@ -34,6 +34,7 @@ import {
   DeleteOutlined,
   DisconnectOutlined,
   DownloadOutlined,
+  CopyOutlined,
   EditOutlined,
   FilterOutlined,
   InfoCircleOutlined,
@@ -97,6 +98,7 @@ import { useFitTableBodyHeight } from './useFitTableBodyHeight';
 import ClientColumnPicker from './ClientColumnPicker';
 import { clientColumnOptions, hideClientColumns, useHiddenClientColumns } from './columnVisibility';
 import { emptyFilters, activeFilterCount } from './filters';
+import { useClientSelection } from './useClientSelection';
 import type { ClientFilters } from './filters';
 import './ClientsPage.css';
 
@@ -397,13 +399,16 @@ export default function ClientsPage() {
 
   const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [formMode, setFormMode] = useState<'add' | 'edit'>('add');
-  const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
-  const [editingAttachedIds, setEditingAttachedIds] = useState<number[]>([]);
-  const [editingExternalLinks, setEditingExternalLinks] = useState<ExternalLink[]>([]);
-  const [editingTunnelAllowedIPs, setEditingTunnelAllowedIPs] = useState<Record<number, string>>(
-    {},
-  );
+  const formIntent = useRef({ latest: 0, active: 0 });
+  const [formSession, setFormSession] = useState<{
+    id: number;
+    mode: 'add' | 'edit';
+    client: ClientRecord | null;
+    cloneOf?: ClientRecord;
+    attachedIds?: number[];
+    externalLinks?: ExternalLink[];
+    tunnelAllowedIPs?: Record<number, string>;
+  }>({ id: 0, mode: 'add', client: null });
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoClient, setInfoClient] = useState<ClientRecord | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
@@ -417,7 +422,6 @@ export default function ClientsPage() {
   const [bulkGroupOpen, setBulkGroupOpen] = useState(false);
   const [bulkAttachOpen, setBulkAttachOpen] = useState(false);
   const [bulkDetachOpen, setBulkDetachOpen] = useState(false);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
 
   const [textOpen, setTextOpen] = useState(false);
   const [textTitle, setTextTitle] = useState('');
@@ -568,6 +572,14 @@ export default function ClientsPage() {
   useEffect(() => {
     rowsByEmail.current = clientsByEmail;
   }, [clientsByEmail]);
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedClients,
+    selectPage,
+    pageAllSelected,
+    pageSomeSelected,
+  } = useClientSelection(clientsByEmail);
 
   const onlineSet = useMemo(() => new Set(onlines || []), [onlines]);
   const inboundsById = useMemo(() => {
@@ -696,32 +708,59 @@ export default function ClientsPage() {
     }
   }
 
-  function onAdd() {
-    setFormMode('add');
-    setEditingClient(null);
-    setEditingAttachedIds([]);
-    setEditingExternalLinks([]);
-    setEditingTunnelAllowedIPs({});
+  const onAdd = useCallback(() => {
+    const intent = formIntent.current;
+    const id = ++intent.latest;
+    intent.active = id;
+    setFormSession({ id, mode: 'add', client: null });
     setFormOpen(true);
-  }
+  }, []);
 
-  const onEdit = useCallback(
-    async (email: string) => {
+  const hydrateForm = useCallback(
+    async (email: string, mode: 'edit' | 'clone') => {
       const row = rowsByEmail.current.get(email);
       if (!row) return;
-      setFormMode('edit');
-      // Paged list omits per-client secrets to keep the row payload tiny;
-      // edit needs them, so fetch the full record first.
-      const full = await hydrate(row.email);
-      const merged: ClientRecord = full ? { ...row, ...full.client } : { ...row };
-      setEditingClient(merged);
-      const ids = full?.inboundIds ?? (Array.isArray(row.inboundIds) ? row.inboundIds : []);
-      setEditingAttachedIds([...ids]);
-      setEditingExternalLinks(Array.isArray(full?.externalLinks) ? [...full.externalLinks] : []);
-      setEditingTunnelAllowedIPs(full?.tunnelAllowedIPs ?? {});
+      const intent = formIntent.current;
+      const id = ++intent.latest;
+      const full = await hydrate(email, true).catch(() => null);
+      if (id !== intent.latest) return;
+      if (!full) {
+        messageApi.error(t('somethingWentWrong'));
+        return;
+      }
+
+      const attachedIds = [...full.inboundIds];
+      const nextSession: typeof formSession =
+        mode === 'edit'
+          ? {
+              id,
+              mode: 'edit',
+              client: { ...row, ...full.client },
+              attachedIds,
+              externalLinks: full.externalLinks,
+              tunnelAllowedIPs: full.tunnelAllowedIPs,
+            }
+          : { id, mode: 'add', client: null, cloneOf: full.client, attachedIds };
+
+      intent.active = id;
+      setFormSession(nextSession);
       setFormOpen(true);
     },
-    [hydrate],
+    [hydrate, messageApi, t],
+  );
+
+  const onEdit = useCallback((email: string) => hydrateForm(email, 'edit'), [hydrateForm]);
+  const onClone = useCallback((email: string) => hydrateForm(email, 'clone'), [hydrateForm]);
+
+  const onFormOpenChange = useCallback(
+    (open: boolean) => {
+      const intent = formIntent.current;
+      if (open || intent.active !== formSession.id) return;
+      intent.latest++;
+      intent.active = 0;
+      setFormOpen(false);
+    },
+    [formSession.id],
   );
 
   const onDelete = useCallback(
@@ -736,11 +775,13 @@ export default function ClientsPage() {
         cancelText: t('cancel'),
         onOk: async () => {
           const msg = await remove(row.email);
-          if (msg?.success) messageApi.success(t('pages.clients.toasts.deleted'));
+          if (!msg?.success) return;
+          setSelectedRowKeys((prev) => prev.filter((email) => email !== row.email));
+          messageApi.success(t('pages.clients.toasts.deleted'));
         },
       });
     },
-    [modal, t, remove, messageApi],
+    [modal, t, remove, messageApi, setSelectedRowKeys],
   );
 
   const onResetTraffic = useCallback(
@@ -1073,7 +1114,8 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.actions'),
         key: 'actions',
-        width: 200,
+        width: 152,
+        className: 'client-actions-cell',
         render: (_v, record) => (
           <ClientRowActions
             email={record.email}
@@ -1081,6 +1123,7 @@ export default function ClientsPage() {
             onShowInfo={onShowInfo}
             onResetTraffic={onResetTraffic}
             onEdit={onEdit}
+            onClone={onClone}
             onDelete={onDelete}
           />
         ),
@@ -1088,7 +1131,7 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.enabled'),
         key: 'enable',
-        width: 80,
+        width: 68,
         render: (_v, record) => (
           <Switch
             checked={!!record.enable}
@@ -1102,7 +1145,8 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.online'),
         key: 'online',
-        width: 90,
+        width: 80,
+        className: 'client-label-col',
         render: (_v, record) => {
           const bucket = clientBucket(record);
           const lastOnline = record.traffic?.lastOnline ?? 0;
@@ -1133,10 +1177,12 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.client'),
         key: 'email',
-        width: 220,
+        // No width: this column absorbs what the others leave (see .email-cell).
         render: (_v, record) => (
           <div className="email-cell">
-            <span className="email">{record.email}</span>
+            <span className="email" title={record.email}>
+              {record.email}
+            </span>
             {record.subId && (
               <span className="sub" title={record.subId}>
                 {record.subId}
@@ -1149,7 +1195,7 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.group'),
         key: 'group',
-        width: 130,
+        width: 90,
         hidden: allGroups.length === 0,
         render: (_v, record) => {
           if (!record.group) return <Typography.Text type="secondary">—</Typography.Text>;
@@ -1160,7 +1206,16 @@ export default function ClientsPage() {
           return (
             <Tag
               color="geekblue"
-              style={{ margin: 0, cursor: 'pointer', opacity: isActive ? 0.6 : 1 }}
+              title={record.group}
+              style={{
+                margin: 0,
+                cursor: 'pointer',
+                opacity: isActive ? 0.6 : 1,
+                maxWidth: 74,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                verticalAlign: 'bottom',
+              }}
               role="button"
               tabIndex={0}
               onClick={(e) => {
@@ -1177,7 +1232,7 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.attachedInbounds'),
         key: 'inboundIds',
-        width: 170,
+        width: 140,
         render: (_v, record) => {
           return (
             <ClientInboundChips
@@ -1192,7 +1247,7 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.traffic'),
         key: 'traffic',
-        width: 300,
+        width: 244,
         render: (_v, record) => (
           <ClientTrafficCell
             up={record.traffic?.up}
@@ -1223,13 +1278,14 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.remaining'),
         key: 'remaining',
-        width: 130,
+        width: 90,
         render: (_v, record) => <Tag color={remainingColor(record)}>{remainingLabel(record)}</Tag>,
       },
       {
         title: t('pages.clients.duration'),
         key: 'expiryTime',
-        width: 130,
+        width: 94,
+        className: 'client-label-col',
         render: (_v, record) => (
           <Tooltip title={expiryLabel(record)}>
             <Tag color={expiryColor(record)}>
@@ -1287,6 +1343,7 @@ export default function ClientsPage() {
 
   const rowSelection = {
     selectedRowKeys,
+    preserveSelectedRowKeys: true,
     onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
   };
 
@@ -1298,15 +1355,6 @@ export default function ClientsPage() {
       return Array.from(next);
     });
   }
-
-  function selectAll(checked: boolean) {
-    setSelectedRowKeys(checked ? filteredClients.map((c) => c.email) : []);
-  }
-
-  const allSelected =
-    filteredClients.length > 0 && selectedRowKeys.length === filteredClients.length;
-  const someSelected =
-    selectedRowKeys.length > 0 && selectedRowKeys.length < filteredClients.length;
 
   const isOnlyBucket = (bucket: string) =>
     filters.buckets.length === 1 && filters.buckets[0] === bucket;
@@ -1753,7 +1801,7 @@ export default function ClientsPage() {
                             rowClassName={rowClassName}
                             pagination={tablePagination}
                             size="small"
-                            scroll={{ x: 'max-content', y: fitBodyHeight }}
+                            scroll={{ x: true, y: fitBodyHeight }}
                             onChange={onTableChange}
                             locale={{
                               emptyText: (
@@ -1774,9 +1822,9 @@ export default function ClientsPage() {
                             {filteredClients.length > 0 && (
                               <div className="card-bulk-bar">
                                 <Checkbox
-                                  checked={allSelected}
-                                  indeterminate={someSelected}
-                                  onChange={(e) => selectAll(e.target.checked)}
+                                  checked={pageAllSelected}
+                                  indeterminate={pageSomeSelected}
+                                  onChange={(e) => selectPage(e.target.checked)}
                                 >
                                   {t('pages.clients.selectAll')}
                                 </Checkbox>
@@ -1892,6 +1940,16 @@ export default function ClientsPage() {
                                               onClick: () => onEdit(row.email),
                                             },
                                             {
+                                              key: 'clone',
+                                              label: (
+                                                <>
+                                                  <CopyOutlined aria-hidden />{' '}
+                                                  {t('pages.inbounds.clone')}
+                                                </>
+                                              ),
+                                              onClick: () => onClone(row.email),
+                                            },
+                                            {
                                               key: 'delete',
                                               danger: true,
                                               label: (
@@ -1948,18 +2006,20 @@ export default function ClientsPage() {
 
         <LazyMount when={formOpen}>
           <ClientFormModal
+            key={formSession.id}
             open={formOpen}
-            mode={formMode}
-            client={editingClient}
-            attachedIds={editingAttachedIds}
-            attachedExternalLinks={editingExternalLinks}
-            tunnelAllowedIPs={editingTunnelAllowedIPs}
+            mode={formSession.mode}
+            cloneOf={formSession.cloneOf}
+            client={formSession.client}
+            attachedIds={formSession.attachedIds}
+            attachedExternalLinks={formSession.externalLinks}
+            tunnelAllowedIPs={formSession.tunnelAllowedIPs}
             inbounds={inbounds}
             tgBotEnable={tgBotEnable}
             groups={allGroups}
             save={onSave}
             resetTraffic={resetTraffic}
-            onOpenChange={setFormOpen}
+            onOpenChange={onFormOpenChange}
           />
         </LazyMount>
         <LazyMount when={infoOpen}>
@@ -2021,7 +2081,7 @@ export default function ClientsPage() {
           <SubLinksModal
             open={subLinksOpen}
             emails={selectedRowKeys}
-            clients={clients}
+            clients={selectedClients}
             subSettings={subSettings}
             onOpenChange={setSubLinksOpen}
           />

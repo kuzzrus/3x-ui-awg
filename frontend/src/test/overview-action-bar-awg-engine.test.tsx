@@ -12,6 +12,8 @@ function baseProps() {
     panelVersion: '3.7.0-awg.14',
     latestVersion: '3.7.0-awg.14',
     updateAvailable: false,
+    historyRange: 30 as const,
+    onHistoryRangeChange: vi.fn(),
     onStopXray: vi.fn(),
     onRestartXray: vi.fn(),
     onOpenLogs: vi.fn(),

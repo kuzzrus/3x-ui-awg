@@ -32,6 +32,7 @@ function row(patch: Partial<DBInboundRecord>): DBInboundRecord {
 function renderList(dbInbounds: DBInboundRecord[], patch: Partial<InboundListProps> = {}) {
   const props: InboundListProps = {
     dbInbounds,
+    clientCountsPending: false,
     clientCount: {},
     onlineClients: [],
     lastOnlineMap: {},

@@ -54,6 +54,7 @@ func TestEditMessageTgBotSkipsNotModified(t *testing.T) {
 	}))
 	defer mock.Close()
 
+	// Point the package-level bot at the mock.
 	swapTestBot(t, mock.URL)
 
 	before := logger.GetLogs(100, "warning")

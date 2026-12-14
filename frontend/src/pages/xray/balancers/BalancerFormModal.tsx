@@ -102,7 +102,20 @@ export default function BalancerFormModal({
   const fallbackTag = useWatch({ control: methods.control, name: 'fallbackTag' }) ?? '';
   const currentTag = tagValue.trim();
 
-  const { data: clientEmails = [] } = useClientOptions(open);
+  // The client list is searched on the server: it answers up to 50 emails for what is typed.
+  const [clientSearch, setClientSearch] = useState('');
+  const nodeClient = useWatch({ control: methods.control, name: 'nodeClient' }) ?? '';
+  const { data: clientEmails = [], isFetching: clientsLoading } = useClientOptions(
+    open ? clientSearch.trim() : null,
+  );
+  const clientOptions = useMemo(
+    () =>
+      [...new Set([...clientEmails, ...(nodeClient ? [nodeClient] : [])])].map((email) => ({
+        value: email,
+        label: email,
+      })),
+    [clientEmails, nodeClient],
+  );
   const { nodes } = useNodesQuery();
   // A transitive sub-node (id 0) is a read-only projection of a node further down the tree, and no inbound is its own.
   const nodeOptions = useMemo(
@@ -299,9 +312,14 @@ export default function BalancerFormModal({
             tooltip={t('pages.xray.balancer.nodeClientHint')}
           >
             <Select
-              showSearch
+              showSearch={{
+                searchValue: clientSearch,
+                onSearch: setClientSearch,
+                filterOption: false,
+              }}
               allowClear
-              options={clientEmails.map((email) => ({ value: email, label: email }))}
+              loading={clientsLoading}
+              options={clientOptions}
             />
           </FormField>
           <FormField
