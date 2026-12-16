@@ -659,6 +659,19 @@ func (l *Local) withUserAPIBatch(n int, fn func(api *xray.XrayAPI, target userMu
 	return errs
 }
 
+// usersLiveOutsideXrayAPI: these protocols run under their own manager, so Xray's API holds no
+// handler for their tags and adding or removing a user through it is a no-op, never an error.
+// Every user operation, single or batched, takes this one list: a protocol missing from one of
+// them reaches the API, the caller reads its "handler not found" as a stale core and restarts it,
+// and every live connection of the other inbounds drops.
+func usersLiveOutsideXrayAPI(protocol model.Protocol) bool {
+	switch protocol {
+	case model.MTProto, model.AmneziaWG, model.Tproxy, model.NaiveProxy:
+		return true
+	}
+	return false
+}
+
 func (l *Local) AddUser(_ context.Context, ib *model.Inbound, userMap map[string]any) error {
 	if ib.Protocol == model.TUIC {
 		if l.deps.RequestReconcile != nil {
@@ -666,7 +679,7 @@ func (l *Local) AddUser(_ context.Context, ib *model.Inbound, userMap map[string
 		}
 		return nil
 	}
-	if ib.Protocol == model.MTProto || ib.Protocol == model.AmneziaWG || ib.Protocol == model.Tproxy || ib.Protocol == model.NaiveProxy {
+	if usersLiveOutsideXrayAPI(ib.Protocol) {
 		return nil
 	}
 	return l.withUserAPI(func(api *xray.XrayAPI, target userMutationTarget) error {
@@ -724,7 +737,7 @@ func (l *Local) AddUsers(ctx context.Context, ib *model.Inbound, ops []UserAddOp
 		}
 		return errs
 	}
-	if ib.Protocol == model.MTProto || ib.Protocol == model.AmneziaWG {
+	if usersLiveOutsideXrayAPI(ib.Protocol) {
 		return errs
 	}
 	if ib.Protocol == model.WireGuard {
@@ -757,7 +770,7 @@ func (l *Local) RemoveUser(_ context.Context, ib *model.Inbound, email string) e
 		}
 		return nil
 	}
-	if ib.Protocol == model.MTProto || ib.Protocol == model.AmneziaWG || ib.Protocol == model.Tproxy || ib.Protocol == model.NaiveProxy {
+	if usersLiveOutsideXrayAPI(ib.Protocol) {
 		return nil
 	}
 	return l.withUserAPI(func(api *xray.XrayAPI, target userMutationTarget) error {
@@ -800,7 +813,7 @@ func (l *Local) RemoveUsers(ctx context.Context, ib *model.Inbound, emails []str
 		}
 		return errs
 	}
-	if ib.Protocol == model.MTProto || ib.Protocol == model.AmneziaWG {
+	if usersLiveOutsideXrayAPI(ib.Protocol) {
 		return errs
 	}
 	if ib.Protocol == model.WireGuard {
