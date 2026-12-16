@@ -34,7 +34,6 @@ function Harness({ nodeId, kernelMode }: { nodeId: number | null; kernelMode: bo
           awgPubKey="public-key"
           inboundId={null}
           regenInboundAwg={noop}
-          regenInboundAwgObfuscation={noop}
           regenInboundAwgHeaderProtectionKey={noop}
           regenInboundAwgContentPaddingAddition={noop}
           onAwgVersionChange={noop}
@@ -43,6 +42,7 @@ function Harness({ nodeId, kernelMode }: { nodeId: number | null; kernelMode: bo
           regenInboundAwgRejectAfterTime={noop}
           regenInboundAwgKeepaliveTimeout={noop}
           regenInboundAwgMaxHandshakeAttempts={noop}
+          editing={false}
           cpsProfiles={CPS_PROFILES}
           onCpsProfileChange={noop}
           onRegenCps={noop}
