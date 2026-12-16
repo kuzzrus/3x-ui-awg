@@ -22,6 +22,7 @@ func TestJobCadencesAreValidCronSpecs(t *testing.T) {
 		"cadenceClientIPScan":  cadenceClientIPScan,
 		"cadenceNodeHeartbeat": cadenceNodeHeartbeat,
 		"cadenceNodeTraffic":   cadenceNodeTraffic,
+		"cadenceAdGuardLists":  cadenceAdGuardLists,
 		"cadenceOutboundSub":   cadenceOutboundSub,
 		"cadencePsiphonScan":   cadencePsiphonScan,
 		"cadenceRemoteRouting": cadenceRemoteRouting,

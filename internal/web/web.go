@@ -345,6 +345,7 @@ const (
 	cadenceNodeTraffic   = "@every 5s"
 	cadenceOutboundSub   = "@every 5m"
 	cadencePsiphonScan   = "@every 1h"
+	cadenceAdGuardLists  = "@daily"
 	cadenceReapOrphans   = "@every 5m"
 	cadenceRemoteRouting = "@every 5m"
 	cadenceXrayLogPrune  = "@every 10m"
@@ -429,6 +430,14 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 
 	// The weekly scan of every Psiphon region, when the admin switched it on; the job only asks whether one is due.
 	_, _ = s.cron.AddJob(cadencePsiphonScan, job.NewPsiphonScanJob())
+
+	refreshLists := func(refresh bool) {
+		if err := s.xrayService.RefreshAdGuardLists(s.ctx, refresh); err != nil {
+			logger.Warning("AdGuard blocklist update:", err)
+		}
+	}
+	_, _ = s.cron.AddFunc(cadenceAdGuardLists, func() { refreshLists(true) })
+	common.GoRecover("adguard-warm", gateDatabaseJob(cron.FuncJob(func() { refreshLists(false) })).Run)
 
 	_, _ = s.cron.AddJob(cadenceReapOrphans, job.NewReapSyncOrphansJob())
 

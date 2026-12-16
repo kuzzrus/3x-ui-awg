@@ -761,15 +761,22 @@ func (s *XrayService) newConfigFromTemplate(db *gorm.DB, scope configScope) (*xr
 		return nil, nil, "", err
 	}
 
-	xrayConfig := &xray.Config{}
-	err = json.Unmarshal([]byte(templateConfig), xrayConfig)
+	var template xrayTemplate
+	xrayConfig := &template.Config
+	err = json.Unmarshal([]byte(templateConfig), &template)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	xrayConfig.LogConfig = resolveXrayLogPaths(xrayConfig.LogConfig)
 	xrayConfig.API = ensureAPIServices(xrayConfig.API)
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
-	xrayConfig.RouterConfig = stripDisabledRules(xrayConfig.RouterConfig, scope)
+	// The lists are compiled into geo files of the panel's own asset folder, which an agent node does not
+	// hold, so they reach the panel's own core only.
+	var blocklists []string
+	if !scope.agent {
+		blocklists = template.adGuardTokens()
+	}
+	xrayConfig.RouterConfig = runtimeRouting(xrayConfig.RouterConfig, scope, blocklists)
 	var left map[string][]string
 	xrayConfig.OutboundConfigs, left = scopeOutbounds(xrayConfig.OutboundConfigs, scope)
 	// A pasted or restored template can carry pre-#6258 XHTTP keys, a pre-26.10.10 xdns mask or a
@@ -802,8 +809,11 @@ func mergeActiveSubscriptionOutbounds(db *gorm.DB, cfg *xray.Config, template st
 	return nil
 }
 
-// GetXrayConfig retrieves and builds the Xray configuration from settings and inbounds.
+// GetXrayConfig retrieves and builds the Xray configuration from settings and inbounds. The imported blocklists'
+// geo files are pinned for the build, so that a refresh cannot swap a category out from under the rule.
 func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
+	_ = adGuardAssets.Acquire(context.Background(), 1)
+	defer adGuardAssets.Release(1)
 	return s.getXrayConfig(database.GetDB(), false)
 }
 
@@ -1868,9 +1878,10 @@ type configScope struct {
 	tags  []string
 }
 
-// stripDisabledRules drops `enabled: false` rules and those `nodeTags` keeps out of this scope, and
-// strips the panel-only `enabled`/`comment`/`nodeTags` keys from the rest, only in the generated config.
-func stripDisabledRules(routerCfg json_util.RawMessage, scope configScope) json_util.RawMessage {
+// runtimeRouting drops `enabled: false` rules and those `nodeTags` keeps out of this scope, strips the
+// panel-only `enabled`/`comment`/`nodeTags` keys from the rest and inserts the imported blocklists after
+// the internal API rule, only in the generated config: the stored template is never modified.
+func runtimeRouting(routerCfg json_util.RawMessage, scope configScope, blocklists []string) json_util.RawMessage {
 	if len(routerCfg) == 0 {
 		return routerCfg
 	}
@@ -1917,6 +1928,18 @@ func stripDisabledRules(routerCfg json_util.RawMessage, scope configScope) json_
 		activeRules = append(activeRules, rule)
 	}
 
+	if len(blocklists) > 0 {
+		pos := 0
+		if len(activeRules) > 0 {
+			if first, ok := activeRules[0].(map[string]any); ok && isApiRule(first) {
+				pos = 1
+			}
+		}
+		activeRules = slices.Insert(activeRules, pos, any(map[string]any{
+			"type": "field", "domain": blocklists, "outboundTag": "blocked",
+		}))
+		changed = true
+	}
 	if !changed {
 		return routerCfg
 	}
@@ -2272,6 +2295,9 @@ func (s *XrayService) restartXrayFromForDropGen(isForce bool, origin, trigger Xr
 			return nil
 		}
 	}
+	// Keep the selected categories available through preflight, hot apply and start.
+	_ = adGuardAssets.Acquire(context.Background(), 1)
+	defer adGuardAssets.Release(1)
 	preDropGen := sessionDropRequestedGen.Load()
 	return s.restartXrayFromLockedWithStopSeq(isForce, origin, trigger, dropSessions, preDropGen, nil, startStopSeq)
 }
