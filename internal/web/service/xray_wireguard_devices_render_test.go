@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
@@ -25,7 +26,7 @@ func TestRenderInboundConfigCarriesEveryDeviceOfAWireGuardClient(t *testing.T) {
 	own.WireguardDevices = []model.WireguardDevice{{Id: "tablet", Enable: true, PublicKey: "tablet-key", AllowedIPs: []string{"10.0.0.4/32"}}}
 	inbound.Settings = clientsSettings(t, []model.Client{own})
 
-	cfg, _, err := (&XrayService{}).renderInboundConfig(inbound)
+	cfg, _, err := (&XrayService{}).renderInboundConfig(database.GetDB(), inbound)
 	if err != nil {
 		t.Fatalf("renderInboundConfig: %v", err)
 	}

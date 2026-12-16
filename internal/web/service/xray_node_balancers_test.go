@@ -131,7 +131,7 @@ func renderPanelConfig(t *testing.T) *xray.Config {
 // giveTheCore does what a restart does once the core has the config it built: it notes the node outbounds.
 func giveTheCore(t *testing.T) *xray.Config {
 	t.Helper()
-	cfg, nodeOutbounds, err := (&XrayService{}).buildXrayConfig()
+	cfg, nodeOutbounds, err := (&XrayService{}).buildXrayConfig(database.GetDB(), false)
 	if err != nil {
 		t.Fatalf("buildXrayConfig: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestAConfigWithoutNodeBalancersIsLeftAsItWas(t *testing.T) {
 	setupSettingTestDB(t)
 	useNodeOutbounds(t, map[string][]NodeOutbound{})
 	svc := &XrayService{}
-	cfg, _, err := svc.newConfigFromTemplate(configScope{})
+	cfg, _, _, err := svc.newConfigFromTemplate(database.GetDB(), configScope{})
 	if err != nil {
 		t.Fatal(err)
 	}

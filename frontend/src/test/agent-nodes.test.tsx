@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
@@ -11,6 +12,12 @@ import type { NodeRecord } from '@/schemas/node';
 import { ClipboardManager, HttpUtil, Msg } from '@/utils';
 
 import { chooseSelectOption, renderWithProviders } from './test-utils';
+
+// The history dialog draws its charts on a canvas; what these tests read is the summary the list hands it.
+vi.mock('@/pages/nodes/NodeHistoryModal', () => ({
+  default: ({ node, summary }: { node?: unknown; summary?: ReactNode }) =>
+    node ? <div data-testid="node-history">{summary}</div> : null,
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -480,11 +487,10 @@ describe('NodeList with an agent node', () => {
     onUpdateNode = noop,
     onLogs = noop,
     onRestartXray = noop,
-    { list = nodes, isMobile = false }: { list?: NodeRecord[]; isMobile?: boolean } = {},
+    { list = nodes }: { list?: NodeRecord[]; isMobile?: boolean } = {},
   ) {
     renderWithProviders(
       <NodeList
-        isMobile={isMobile}
         nodes={list}
         latestVersion="3.0.1"
         selectedIds={[]}
@@ -519,7 +525,7 @@ describe('NodeList with an agent node', () => {
     renderList(noop, onUpdateNode);
 
     expect(screen.getAllByRole('button', { name: 'Update Panel' })).toHaveLength(1);
-    expect(screen.getAllByText('Update available')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Update available' })).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Update agent' }));
     expect(onUpdateNode).toHaveBeenCalledWith(expect.objectContaining({ id: 2, kind: 'agent' }));
   }, 20_000);
@@ -644,7 +650,7 @@ describe('NodeList with an agent node', () => {
     await waitFor(() => expect(document.body.textContent).toContain('no valid A records'));
   });
 
-  it('tells in the info of an agent where the fallback of its REALITY inbound must point', () => {
+  it('tells in the history of an agent where the fallback of its REALITY inbound must point', () => {
     renderList(noop, noop, noop, noop, {
       list: [
         {
@@ -653,14 +659,14 @@ describe('NodeList with an agent node', () => {
           decoyState: { state: 'running', cert: 'obtained' },
         },
       ],
-      isMobile: true,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'More Information' }));
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
 
-    expect(document.querySelector('.card-stats')?.textContent).toContain(
-      'Decoy siteDecoy: runningFallback target: 127.0.0.1:7500 for decoy.example.com',
-    );
+    const summary = screen.getByTestId('node-history').textContent;
+    expect(summary).toContain('Decoy site');
+    expect(summary).toContain('Decoy: running');
+    expect(summary).toContain('Fallback target: 127.0.0.1:7500 for decoy.example.com');
   });
 
   it('says what a helper program last said when pointed at', async () => {
@@ -680,7 +686,7 @@ describe('NodeList with an agent node', () => {
     await waitFor(() => expect(document.body.textContent).toContain('apt-get: no network'));
   });
 
-  it('lists the helper programs of an agent in its info on a phone', () => {
+  it('lists the helper programs of an agent in its history', () => {
     renderList(noop, noop, noop, noop, {
       list: [
         {
@@ -691,25 +697,26 @@ describe('NodeList with an agent node', () => {
           ],
         },
       ],
-      isMobile: true,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'More Information' }));
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
 
-    expect(document.querySelector('.card-stats')?.textContent).toContain(
-      'Helper programsTor: runningBootstrapped 10% (conn_done): Connected',
-    );
+    const summary = screen.getByTestId('node-history').textContent;
+    expect(summary).toContain('Helper programs');
+    expect(summary).toContain('Tor: running');
+    expect(summary).toContain('Bootstrapped 10% (conn_done): Connected');
   });
 
-  it('lists the tags of an agent in its info on a phone', () => {
+  it('lists the tags of an agent in its history', () => {
     renderList(noop, noop, noop, noop, {
       list: [{ ...nodes[1], tags: ['eu', 'exit'] }],
-      isMobile: true,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'More Information' }));
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
 
-    expect(document.querySelector('.card-stats')?.textContent).toContain('Tagseu, exit');
+    const summary = screen.getByTestId('node-history').textContent;
+    expect(summary).toContain('Tags');
+    expect(summary).toContain('eu, exit');
   });
 
   it('offers an agent its log and a restart of Xray, and a panel node neither', () => {
@@ -761,6 +768,8 @@ describe('NodeList with an agent node', () => {
 
     expect(screen.getByText('Agent (pull)')).toBeTruthy();
     expect(screen.queryByText('Agent')).toBeNull();
+    expect(document.body.textContent).not.toContain('node.example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle visibility of the IP' }));
     expect(document.body.textContent).toContain('https://node.example.com/');
     expect(document.body.textContent).not.toContain('node.example.com:443');
   });

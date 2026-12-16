@@ -16,6 +16,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
+
+	"gorm.io/gorm"
 )
 
 type syncPush struct {
@@ -305,29 +307,34 @@ func TestAgentSyncWaitsBeforeTryingAFailedPushAgain(t *testing.T) {
 	}
 }
 
-// The push that drops the user carries the restart policy, so a blind restart into the
-// config the agent still holds would only add a second one.
-func TestRestartOnDepletionLeavesAnAgentToItsPush(t *testing.T) {
+// An agent has no depletion cutoff endpoint, and the push that drops the user carries the restart
+// policy. A cutoff queued for it could not be delivered (RemoteFor refuses an agent) and would be
+// retried on every tick, so only a panel node gets one.
+func TestDepletionQueuesACutoffForAPanelNodeNotForAnAgent(t *testing.T) {
 	f := newSyncAgentFixture(t)
-	mgr := runtime.NewManager(runtime.LocalDeps{APIPort: func() int { return 0 }, SetNeedRestart: func() {}})
-	prev := runtime.GetManager()
-	runtime.SetManager(mgr)
-	t.Cleanup(func() { runtime.SetManager(prev) })
-	mgr.SetRuntimeOverride(f.nodeID, f.rt)
-	panel := &restartRecorder{}
-	mgr.SetRuntimeOverride(f.nodeID+1, panel)
-
-	(&InboundService{}).restartRemoteNodesOnDepletion([]int{f.nodeID, f.nodeID + 1})
-
-	for deadline := time.Now().Add(5 * time.Second); panel.calls.Load() == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the panel node was never asked to restart")
-		}
+	db := database.GetDB()
+	panel := &model.Node{Name: "panel", Address: "node.example.test", Port: 2053, Scheme: "https", Enable: true}
+	if err := db.Create(panel).Error; err != nil {
+		t.Fatal(err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.restarts != 0 {
-		t.Fatalf("the agent was asked to restart %d times, want it left to the next push", f.restarts)
+	client := &model.ClientRecord{Email: "depleted@test", Enable: true}
+	if err := db.Create(client).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		return queueRemoteDepletion(tx, map[int][]string{f.nodeID: {client.Email}, panel.Id: {client.Email}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rows []model.NodePendingDepletion
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].NodeID != panel.Id || rows[0].Email != client.Email {
+		t.Fatalf("pending cutoffs = %+v, want exactly one, for the panel node %d and not for the agent %d", rows, panel.Id, f.nodeID)
 	}
 }
 

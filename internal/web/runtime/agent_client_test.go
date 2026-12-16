@@ -411,10 +411,10 @@ func TestAgentRuntimeDoesNothingPerInboundAndRestartsThroughTheAgent(t *testing.
 		"UpdateInbound":       rt.UpdateInbound(ctx, ib, ib),
 		"AddUser":             rt.AddUser(ctx, ib, nil),
 		"RemoveUser":          rt.RemoveUser(ctx, ib, "a"),
-		"UpdateUser":          rt.UpdateUser(ctx, ib, "a", model.Client{}),
-		"DeleteUser":          rt.DeleteUser(ctx, ib, "a"),
-		"AddClient":           rt.AddClient(ctx, ib, model.Client{}),
-		"DeleteClient":        rt.DeleteClient(ctx, "a"),
+		"UpdateUser":          errOnly(rt.UpdateUser(ctx, ib, "a", model.Client{})),
+		"DeleteUser":          errOnly(rt.DeleteUser(ctx, ib, "a")),
+		"AddClient":           errOnly(rt.AddClient(ctx, ib, model.Client{})),
+		"DeleteClient":        errOnly(rt.DeleteClient(ctx, "a")),
 		"ResetClientTraffic":  rt.ResetClientTraffic(ctx, ib, "a"),
 		"ResetInboundTraffic": rt.ResetInboundTraffic(ctx, ib),
 		"ResetAllTraffics":    rt.ResetAllTraffics(ctx),
@@ -434,3 +434,6 @@ func TestAgentRuntimeDoesNothingPerInboundAndRestartsThroughTheAgent(t *testing.
 		t.Fatalf("RestartXray reached the agent as %+v, want one POST %s", calls, agentproto.PathRestart)
 	}
 }
+
+// errOnly drops the apply result of a client call, which an agent leaves empty.
+func errOnly(_ ClientApplyResult, err error) error { return err }

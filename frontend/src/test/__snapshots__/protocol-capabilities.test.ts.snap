@@ -2004,7 +2004,7 @@ exports[`protocol capability predicates > vless-tcp-none :: xhttp/tls 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: grpc/none 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2015,7 +2015,7 @@ exports[`protocol capability predicates > vmess-basic :: grpc/none 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: grpc/reality 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2026,7 +2026,7 @@ exports[`protocol capability predicates > vmess-basic :: grpc/reality 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: grpc/tls 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2070,7 +2070,7 @@ exports[`protocol capability predicates > vmess-basic :: kcp/none 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: tcp/none 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2081,7 +2081,7 @@ exports[`protocol capability predicates > vmess-basic :: tcp/none 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: tcp/reality 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2092,7 +2092,7 @@ exports[`protocol capability predicates > vmess-basic :: tcp/reality 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: tcp/tls 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2125,7 +2125,7 @@ exports[`protocol capability predicates > vmess-basic :: ws/tls 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: xhttp/none 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2136,7 +2136,7 @@ exports[`protocol capability predicates > vmess-basic :: xhttp/none 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: xhttp/reality 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,
@@ -2147,7 +2147,7 @@ exports[`protocol capability predicates > vmess-basic :: xhttp/reality 1`] = `
 
 exports[`protocol capability predicates > vmess-basic :: xhttp/tls 1`] = `
 {
-  "canEnableReality": false,
+  "canEnableReality": true,
   "canEnableStream": true,
   "canEnableTls": true,
   "canEnableTlsFlow": false,

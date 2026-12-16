@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Form, Input, Modal, Select, Space, Switch, message } from 'antd';
 import { PlusOutlined, MinusOutlined } from '@ant-design/icons';
@@ -11,19 +11,31 @@ import { useClientOptions } from '@/api/queries/useClientOptions';
 import { useInboundOptions } from '@/api/queries/useInboundOptions';
 import { useNodeTags } from '@/api/queries/useNodeTags';
 import { RuleFormSchema, type RuleFormValues } from '@/schemas/xray';
-import { buildRemarkByTag, formatInboundTag, isApiRule } from './helpers';
+import {
+  arrJoin,
+  buildRemarkByTag,
+  csv,
+  formatInboundTag,
+  isApiRule,
+  resolveEffectiveRuleDomain,
+  resolveEffectiveRuleSource,
+  splitMatcherCsv,
+  toMatcherEntries,
+} from './helpers';
 
 export interface RoutingRule {
   enabled?: boolean;
   comment?: string;
   type?: string;
-  domain?: string | string[];
-  ip?: string | string[];
+  domain?: string | string[] | null;
+  domains?: string | string[] | null;
+  ip?: string | string[] | null;
   port?: string;
   sourcePort?: string;
   vlessRoute?: string;
   network?: string;
-  sourceIP?: string | string[];
+  sourceIP?: string | string[] | null;
+  source?: string | string[] | null;
   user?: string | string[];
   inboundTag?: string[];
   nodeTags?: string[];
@@ -66,12 +78,93 @@ const initialForm = (): RuleFormValues => ({
 const NETWORKS = ['', 'tcp', 'udp', 'tcp,udp'];
 const PROTOCOLS = ['http', 'tls', 'bittorrent', 'quic'];
 
-function csv(value: string): string[] {
-  if (!value) return [];
-  return value
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+type MatcherArrayField = 'domain' | 'ip' | 'sourceIP' | 'user';
+type MatcherSnapshot = Record<
+  MatcherArrayField,
+  { raw: unknown; display: string; entries: string[]; lossy: boolean }
+>;
+
+const COMPLEX_MATCHER_EDIT_ERROR =
+  'This matcher contains commas or spacing that cannot be safely edited here; clear it or use Advanced JSON.';
+const EMPTY_MATCHER_EDIT_ERROR =
+  'This matcher contains an empty entry that cannot be safely edited here; use Advanced JSON.';
+
+function arraysEqual(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function snapshotMatcher(raw: unknown, splitFn: (value?: string) => string[]) {
+  const display = arrJoin(raw) ?? '';
+  const entries = toMatcherEntries(raw);
+  const lossy = raw != null && !arraysEqual(splitFn(display), entries);
+  return { raw, display, entries, lossy };
+}
+
+function RoutingUserField({ active }: { active: boolean }) {
+  const { t } = useTranslation();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const { data, isFetching, isError } = useClientOptions(
+    active && pickerOpen ? search.trim() : null,
+  );
+  const user = useWatch<RuleFormValues, 'user'>({ name: 'user' }) ?? '';
+  const selectedUsers = useMemo(() => csv(user), [user]);
+  const options = useMemo(
+    () =>
+      [...new Set([...(data ?? []), ...selectedUsers])].map((email) => ({
+        value: email,
+        label: email,
+      })),
+    [data, selectedUsers],
+  );
+  const status = isFetching
+    ? t('loading')
+    : isError
+      ? t('pages.xray.ruleForm.userLoadError')
+      : !data?.length
+        ? t('pages.xray.ruleForm.userEmpty')
+        : undefined;
+  const showStatusInMenu = Boolean(search || options.length);
+
+  return (
+    <FormField
+      name="user"
+      label={t('pages.xray.ruleForm.user')}
+      tooltip={t('pages.xray.rules.useComma')}
+      transform={{
+        input: (value) => csv(typeof value === 'string' ? value : ''),
+        output: (value) => (Array.isArray(value) ? value.join(',') : ''),
+      }}
+      onAfterChange={() => setSearch('')}
+    >
+      <Select
+        mode="tags"
+        tagRender={selectTagRender}
+        tokenSeparators={[',']}
+        allowClear
+        loading={isFetching}
+        placeholder={t('pages.xray.ruleForm.userPlaceholder')}
+        open={active && pickerOpen}
+        onOpenChange={(next) => {
+          setPickerOpen(next);
+          if (!next) setSearch('');
+        }}
+        showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
+        notFoundContent={<span role="status">{status}</span>}
+        popupRender={(menu) => (
+          <>
+            {menu}
+            {showStatusInMenu && status && (
+              <div role="status" className="px-8 py-4">
+                {status}
+              </div>
+            )}
+          </>
+        )}
+        options={options}
+      />
+    </FormField>
+  );
 }
 
 // Xray takes a port as a number or as a string, and the form edits text. Any other shape stays as it is, which
@@ -100,41 +193,40 @@ export default function RuleFormModal({
   const methods = useForm<RuleFormValues>({ defaultValues: initialForm() });
   const [messageApi, messageContextHolder] = message.useMessage();
   const isEdit = rule != null;
+  const initialMatchersRef = useRef<MatcherSnapshot | null>(null);
 
   // A tag no node carries yet can be typed in; the nodes are asked for only once the form opens.
   const nodeTagOptions = useNodeTags(open).map((tag) => ({ label: tag, value: tag }));
   const { data: inboundOptions } = useInboundOptions();
   const remarkByTag = useMemo(() => buildRemarkByTag(inboundOptions || []), [inboundOptions]);
-  const {
-    data: clientEmails = [],
-    isFetching: clientsLoading,
-    isError: clientsError,
-  } = useClientOptions(open);
-  const user = useWatch({ control: methods.control, name: 'user' }) ?? '';
-  const selectedUsers = useMemo(() => csv(user), [user]);
-  const userOptions = useMemo(
-    () =>
-      [...new Set([...clientEmails, ...selectedUsers])].map((email) => ({
-        value: email,
-        label: email,
-      })),
-    [clientEmails, selectedUsers],
-  );
 
   useEffect(() => {
     if (!open) return;
     if (rule) {
+      const domainRaw = resolveEffectiveRuleDomain(rule);
+      const sourceRaw = resolveEffectiveRuleSource(rule);
+      const domainDisplay = arrJoin(domainRaw) ?? '';
+      const ipDisplay = arrJoin(rule.ip) ?? '';
+      const sourceIPDisplay = arrJoin(sourceRaw) ?? '';
+      const userDisplay = arrJoin(rule.user) ?? '';
+      initialMatchersRef.current = {
+        domain: snapshotMatcher(domainRaw, splitMatcherCsv),
+        ip: snapshotMatcher(rule.ip, splitMatcherCsv),
+        sourceIP: snapshotMatcher(sourceRaw, splitMatcherCsv),
+        user: snapshotMatcher(rule.user, csv),
+      };
+      methods.clearErrors();
       methods.reset({
         enabled: rule.enabled !== false,
         comment: rule.comment || '',
-        domain: Array.isArray(rule.domain) ? rule.domain.join(',') : rule.domain || '',
-        ip: Array.isArray(rule.ip) ? rule.ip.join(',') : rule.ip || '',
+        domain: domainDisplay,
+        ip: ipDisplay,
         port: text(rule.port),
         sourcePort: text(rule.sourcePort),
         vlessRoute: text(rule.vlessRoute),
         network: Array.isArray(rule.network) ? rule.network.join(',') : rule.network || '',
-        sourceIP: Array.isArray(rule.sourceIP) ? rule.sourceIP.join(',') : rule.sourceIP || '',
-        user: Array.isArray(rule.user) ? rule.user.join(',') : rule.user || '',
+        sourceIP: sourceIPDisplay,
+        user: userDisplay,
         inboundTag: list(rule.inboundTag),
         nodeTags: rule.nodeTags || [],
         protocol: list(rule.protocol),
@@ -143,11 +235,50 @@ export default function RuleFormModal({
         balancerTag: rule.balancerTag || '',
       });
     } else {
+      initialMatchersRef.current = null;
+      methods.clearErrors();
       methods.reset(initialForm());
     }
   }, [open, rule, methods]);
 
   const attrs = useWatch({ control: methods.control, name: 'attrs' }) ?? [];
+
+  function resolveSubmittedMatcher(
+    field: MatcherArrayField,
+    current: string,
+  ): { ok: true; value: unknown; preserveRaw?: boolean } | { ok: false } {
+    const snap = initialMatchersRef.current?.[field];
+    if (snap && current === snap.display) {
+      methods.clearErrors(field);
+      if (snap.raw == null) {
+        return { ok: true, value: undefined };
+      }
+      if (typeof snap.raw === 'string') {
+        return { ok: true, value: snap.raw, preserveRaw: true };
+      }
+      if (Array.isArray(snap.raw) && snap.raw.length === 0) {
+        return { ok: true, value: [] };
+      }
+      return { ok: true, value: [...snap.entries], preserveRaw: true };
+    }
+    if (snap?.lossy) {
+      if (snap.display !== '' && current.trim() === '') {
+        methods.clearErrors(field);
+        return { ok: true, value: [] };
+      }
+      methods.setError(field, {
+        type: 'manual',
+        message: snap.display === '' ? EMPTY_MATCHER_EDIT_ERROR : COMPLEX_MATCHER_EDIT_ERROR,
+      });
+      return { ok: false };
+    }
+    if (current.trim() === '') {
+      methods.clearErrors(field);
+      return { ok: true, value: [] };
+    }
+    methods.clearErrors(field);
+    return { ok: true, value: field === 'user' ? csv(current) : splitMatcherCsv(current) };
+  }
 
   function submit() {
     const validated = RuleFormSchema.safeParse(methods.getValues());
@@ -156,18 +287,23 @@ export default function RuleFormModal({
       return;
     }
     const v = validated.data;
+    const domainRes = resolveSubmittedMatcher('domain', v.domain);
+    const ipRes = resolveSubmittedMatcher('ip', v.ip);
+    const sourceIPRes = resolveSubmittedMatcher('sourceIP', v.sourceIP);
+    const userRes = resolveSubmittedMatcher('user', v.user);
+    if (!domainRes.ok || !ipRes.ok || !sourceIPRes.ok || !userRes.ok) return;
     const built: Record<string, unknown> = {
       type: 'field',
       enabled: v.enabled,
       comment: v.comment,
-      domain: csv(v.domain),
-      ip: csv(v.ip),
+      domain: domainRes.value,
+      ip: ipRes.value,
       port: v.port,
       sourcePort: v.sourcePort,
       vlessRoute: v.vlessRoute,
       network: v.network,
-      sourceIP: csv(v.sourceIP),
-      user: csv(v.user),
+      sourceIP: sourceIPRes.value,
+      user: userRes.value,
       inboundTag: v.inboundTag,
       nodeTags: [...new Set(v.nodeTags.map((tag) => tag.trim()).filter(Boolean))],
       protocol: v.protocol,
@@ -175,7 +311,14 @@ export default function RuleFormModal({
       outboundTag: v.outboundTag === '' ? undefined : v.outboundTag,
       balancerTag: v.balancerTag === '' ? undefined : v.balancerTag,
     };
-    const managedKeys = new Set(Object.keys(built));
+    const preservedEmptyStringMatchers = new Set<string>();
+    if (domainRes.preserveRaw && domainRes.value === '') preservedEmptyStringMatchers.add('domain');
+    if (ipRes.preserveRaw && ipRes.value === '') preservedEmptyStringMatchers.add('ip');
+    if (sourceIPRes.preserveRaw && sourceIPRes.value === '') {
+      preservedEmptyStringMatchers.add('sourceIP');
+    }
+    if (userRes.preserveRaw && userRes.value === '') preservedEmptyStringMatchers.add('user');
+    const managedKeys = new Set([...Object.keys(built), 'source', 'domains']);
     const out: Record<string, unknown> = {};
     if (rule) {
       for (const [key, value] of Object.entries(rule)) {
@@ -186,7 +329,7 @@ export default function RuleFormModal({
       if (v == null) continue;
       if (Array.isArray(v) && v.length === 0) continue;
       if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0) continue;
-      if (v === '') continue;
+      if (v === '' && !preservedEmptyStringMatchers.has(k)) continue;
       out[k] = v;
     }
     onConfirm(out);
@@ -311,33 +454,7 @@ export default function RuleFormModal({
             <GeoTokenInput kind="domain" placeholder="google.com, geosite:cn" />
           </FormField>
 
-          <FormField
-            name="user"
-            label={t('pages.xray.ruleForm.user')}
-            tooltip={t('pages.xray.rules.useComma')}
-            transform={{
-              input: (value) => csv(typeof value === 'string' ? value : ''),
-              output: (value) => (Array.isArray(value) ? value.join(',') : ''),
-            }}
-          >
-            <Select
-              mode="tags"
-              tagRender={selectTagRender}
-              tokenSeparators={[',']}
-              allowClear
-              loading={clientsLoading}
-              placeholder={t('pages.xray.ruleForm.userPlaceholder')}
-              showSearch={{ optionFilterProp: 'label' }}
-              notFoundContent={
-                clientsLoading
-                  ? t('loading')
-                  : clientsError
-                    ? t('pages.xray.ruleForm.userLoadError')
-                    : t('pages.xray.ruleForm.userEmpty')
-              }
-              options={userOptions}
-            />
-          </FormField>
+          <RoutingUserField key={String(open)} active={open} />
 
           <FormField
             name="port"

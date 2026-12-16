@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	_ "unsafe"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgnet"
@@ -38,6 +40,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/op/go-logging"
+	"gorm.io/gorm"
 )
 
 // cliFallbackTokenName is the single token the CLI regenerates, so `-getApiToken`
@@ -117,18 +120,35 @@ func runWebServer() {
 		log.Fatalf("Error initializing node-token encryption: %v", err)
 	}
 
-	err := database.InitDB(config.GetDBPath())
+	var username, password string
+	lease, err := openPanelDatabase(func(db *gorm.DB) error {
+		if err := recoverPendingPostgresRestore(db); err != nil {
+			return fmt.Errorf("finish PostgreSQL restore: %w", err)
+		}
+		// The startup log is the one place the operator reads the first login.
+		var err error
+		username, password, err = database.EnsureFirstUser()
+		return err
+	})
 	if err != nil {
 		log.Fatalf("Error initializing database: %v", err)
 	}
-	// Created here, not in InitDB: a CLI call's output is often piped away, and
-	// this log is the one place an operator reads the first login from.
-	username, password, err := database.EnsureFirstUser()
-	if err != nil {
-		log.Fatalf("Error creating the first panel user: %v", err)
-	}
+	defer closePanelDatabase(lease)
 	if password != "" {
 		log.Printf("No panel user existed, so one was generated. Username: %s  Password: %s  (shown once; change it in Panel Settings)", username, password)
+	}
+	lockCtx, cancelLock := context.WithTimeout(context.Background(), database.MaintenanceWait)
+	err = lease.SetExclusive(lockCtx, false)
+	cancelLock()
+	if err != nil {
+		log.Fatalf("Error starting database runtime lease: %v", err)
+	}
+	database.SetRuntimeMaintenanceLease(lease)
+	defer database.SetRuntimeMaintenanceLease(nil)
+	if database.IsPostgres() {
+		watch, cancelWatch := context.WithCancel(context.Background())
+		defer cancelWatch()
+		go watchPanelDatabaseLease(watch, lease)
 	}
 
 	// The first config of the core is written by Start, so the nodes of its balancers have to be known by then.
@@ -169,8 +189,13 @@ func runWebServer() {
 		stopTunnelHealthMonitor = cancel
 
 		monitor, err := tunnelmonitor.New(monitorCfg, func(_ context.Context) error {
+			end, ok := service.BeginDatabaseWork()
+			if !ok {
+				return service.ErrDatabaseRestoring
+			}
+			defer end()
 			logger.Warning("Tunnel health monitor threshold reached, restarting xray-core")
-			return server.RestartXray(service.XrayOriginTunnelHealth)
+			return (&service.XrayService{}).RestartXrayFrom(true, service.XrayOriginTunnelHealth)
 		})
 		if err != nil {
 			logger.Warning("Tunnel health monitor disabled: ", err)
@@ -178,74 +203,82 @@ func runWebServer() {
 			go monitor.Run(monitorCtx)
 		}
 	}
-	for {
-		sig := <-sigCh
-
-		switch sig {
+	for shutdown := false; !shutdown; {
+		switch <-sigCh {
 		case syscall.SIGHUP:
+			end, ok := service.BeginDatabaseWork()
+			if !ok {
+				logger.Warning("Panel restart skipped: database restore in progress")
+				continue
+			}
 			logger.Info("Received SIGHUP signal. Restarting servers...")
 
-			err := server.StopPanelOnly()
+			var nextWeb *web.Server
+			var nextSub *sub.Server
+			pending, err := runPanelRestart(sigCh, panelRestartTimeout,
+				panelRestartPhase{"panel shutdown", server.StopPanelOnly},
+				panelRestartPhase{"subscription shutdown", subServer.StopWithContext},
+				panelRestartPhase{"panel startup", func(context.Context) error {
+					nextWeb = web.NewServer(sub.NewLinkProvider())
+					global.SetWebServer(nextWeb)
+					return nextWeb.StartPanelOnly()
+				}},
+				panelRestartPhase{"subscription startup", func(context.Context) error {
+					nextSub = sub.NewServer()
+					global.SetSubServer(nextSub)
+					return nextSub.Start()
+				}},
+			)
 			if err != nil {
-				logger.Debug("Error stopping web server:", err)
+				if errors.Is(err, context.DeadlineExceeded) {
+					logPanelRestartStacks()
+				}
+				log.Fatalf("Panel restart failed, exiting for supervisor recovery: %v", err)
 			}
-			err = subServer.Stop()
-			if err != nil {
-				logger.Debug("Error stopping sub server:", err)
-			}
-
-			server = web.NewServer(sub.NewLinkProvider())
-			global.SetWebServer(server)
-			err = server.StartPanelOnly()
-			if err != nil {
-				log.Fatalf("Error restarting web server: %v", err)
-			}
+			server, subServer = nextWeb, nextSub
 			log.Println("Web server restarted successfully.")
-
-			sub.SetDistFS(web.EmbeddedDist())
-			subServer = sub.NewServer()
-			global.SetSubServer(subServer)
-			err = subServer.Start()
-			if err != nil {
-				log.Fatalf("Error restarting sub server: %v", err)
-			}
 			log.Println("Sub server restarted successfully.")
+			shutdown = pending.shutdown
+			if pending.restartXray && !shutdown {
+				if err := server.RestartXray(service.XrayOriginSignal); err != nil {
+					logger.Error("Failed to restart xray-core:", err)
+				}
+			}
+			end()
 		case sys.SIGUSR1:
+			end, ok := service.BeginDatabaseWork()
+			if !ok {
+				logger.Warning("Xray restart skipped: database restore in progress")
+				continue
+			}
 			logger.Info("Received USR1 signal, restarting xray-core...")
 			err := server.RestartXray(service.XrayOriginSignal)
+			end()
 			if err != nil {
 				logger.Error("Failed to restart xray-core:", err)
 			}
 
 		default:
-			if stopTunnelHealthMonitor != nil {
-				stopTunnelHealthMonitor()
-			}
-
-			// --- FIX FOR TELEGRAM BOT CONFLICT (409) on full shutdown ---
-			tgbot.StopBot()
-			// ------------------------------------------------------------
-
-			if err := server.Stop(); err != nil {
-				logger.Error("Server shutdown failed:", err)
-			}
-			_ = subServer.Stop()
-			log.Println("Shutting down servers.")
-			return
+			shutdown = true
 		}
 	}
+
+	if stopTunnelHealthMonitor != nil {
+		stopTunnelHealthMonitor()
+	}
+	// Stop polling before process exit to avoid Telegram 409 conflicts.
+	tgbot.StopBot()
+	if err := server.Stop(); err != nil {
+		logger.Error("Server shutdown failed:", err)
+	}
+	_ = subServer.Stop()
+	log.Println("Shutting down servers.")
 }
 
 // resetSetting resets all panel settings to their default values.
 func resetSetting() error {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Failed to initialize database:", err)
-		return err
-	}
-
 	settingService := service.SettingService{}
-	err = settingService.ResetSettings()
+	err := settingService.ResetSettings()
 	if err != nil {
 		fmt.Println("Failed to reset settings:", err)
 		return err
@@ -341,12 +374,6 @@ func updateTgbotEnableSts(status bool) {
 
 // updateTgbotSetting updates Telegram bot settings including token, chat ID, and runtime schedule.
 func updateTgbotSetting(tgBotToken string, tgBotChatid string, tgBotRuntime string) {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Error initializing database:", err)
-		return
-	}
-
 	settingService := service.SettingService{}
 
 	if tgBotToken != "" {
@@ -385,11 +412,12 @@ func encryptNodeTokens() {
 		fmt.Println("node-token encryption init failed:", err)
 		os.Exit(1)
 	}
-	if err := database.InitDB(config.GetDBPath()); err != nil {
-		fmt.Println("database initialization failed:", err)
-		os.Exit(1)
-	}
-	changed, skipped, err := (&service.NodeService{}).MigrateNodeTokensToActiveKey()
+	var changed, skipped int
+	err := withCLIWorkingDatabase(func() error {
+		var err error
+		changed, skipped, err = (&service.NodeService{}).MigrateNodeTokensToActiveKey()
+		return err
+	})
 	if err != nil {
 		fmt.Println("token migration failed:", err)
 		os.Exit(1)
@@ -399,12 +427,6 @@ func encryptNodeTokens() {
 
 // updateSetting updates various panel settings including port, credentials, base path, listen IP, and two-factor authentication.
 func updateSetting(port int, username string, password string, webBasePath string, listenIP string, resetTwoFactor bool) error {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Database initialization failed:", err)
-		return err
-	}
-
 	settingService := service.SettingService{}
 	userService := panel.UserService{}
 
@@ -460,12 +482,11 @@ func updateSetting(port int, username string, password string, webBasePath strin
 
 // disableFrontProxySetting turns the built-in reverse proxy off by writing
 // straight to the database, so it works over SSH when a misconfigured door
-// has made the panel itself unreachable. Restart the panel afterwards.
+// has made the panel itself unreachable. Restart the panel afterwards. It works on the database that
+// withCLIWorkingDatabase opened under the maintenance lease and never initializes it again: a second
+// InitDB closes that pool and runs the schema work and the data migrations outside the lease, beside a
+// live panel or a pending restore.
 func disableFrontProxySetting() error {
-	if err := database.InitDB(config.GetDBPath()); err != nil {
-		fmt.Println("Database initialization failed:", err)
-		return err
-	}
 	settingService := service.SettingService{}
 	if err := settingService.SetFrontProxyEnable(false); err != nil {
 		fmt.Println("Failed to disable the front proxy:", err)
@@ -477,11 +498,8 @@ func disableFrontProxySetting() error {
 
 // openClosedPortsSetting forgets the ports the panel closed in the firewall and removes its rules, so that it works over SSH
 // when a closed port has made the panel unreachable. The state goes first, so that a panel that restarts does not close them again.
+// Like the other setting helpers it works on the database that withCLIWorkingDatabase opened under the maintenance lease.
 func openClosedPortsSetting() error {
-	if err := database.InitDB(config.GetDBPath()); err != nil {
-		fmt.Println("Database initialization failed:", err)
-		return err
-	}
 	if err := (&service.SettingService{}).SetPortGuardState(""); err != nil {
 		fmt.Println("Failed to forget the closed ports:", err)
 		return err
@@ -504,15 +522,9 @@ func openClosedPortsSetting() error {
 
 // updateCert updates the SSL certificate files for the panel.
 func updateCert(publicKey string, privateKey string) {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
 	if (privateKey != "" && publicKey != "") || (privateKey == "" && publicKey == "") {
 		settingService := service.SettingService{}
-		err = settingService.SetCertFile(publicKey)
+		err := settingService.SetCertFile(publicKey)
 		if err != nil {
 			fmt.Println("set certificate public key failed:", err)
 		} else {
@@ -584,11 +596,6 @@ func GetApiToken(getApiToken bool, tokenName, tokenScope string) {
 	// An explicit name applies to both branches below; without one each keeps
 	// the name it already used, so every existing invocation is unaffected.
 	name := strings.TrimSpace(tokenName)
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("open database failed, error info:", err)
-		return
-	}
 	apiTokenService := panel.ApiTokenService{}
 	tokens, err := apiTokenService.List()
 	if err != nil {
@@ -630,12 +637,22 @@ func migrateDb() {
 	inboundService := service.InboundService{}
 
 	logger.InitLogger(logging.INFO)
-	err := database.InitDB(config.GetDBPath())
+	fmt.Println("Start migrating database...")
+	started := time.Now()
+	lease, err := openPanelDatabase(func(db *gorm.DB) error {
+		if err := inboundService.MigrateDBOn(db); err != nil {
+			return err
+		}
+		if db.Name() == database.DialectPostgres {
+			return database.ClearPostgresRestorePending(db)
+		}
+		return nil
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Start migrating database...")
-	inboundService.MigrateDB()
+	defer closePanelDatabase(lease)
+	logger.Infof("inbound database maintenance complete: pid=%d duration_ms=%d", os.Getpid(), time.Since(started).Milliseconds())
 	fmt.Println("Migration done!")
 }
 
@@ -763,7 +780,7 @@ func main() {
 		}
 		switch {
 		case migrateDump != "":
-			if err := database.DumpSQLite(src, migrateDump); err != nil {
+			if err := withSQLiteMaintenance(src, false, func() error { return database.DumpSQLite(src, migrateDump) }); err != nil {
 				fmt.Println("dump failed:", err)
 				os.Exit(1)
 			}
@@ -773,13 +790,13 @@ func main() {
 				fmt.Println("--out is required when using --restore: the destination .db path (must not exist)")
 				return
 			}
-			if err := database.RestoreSQLite(migrateRestore, migrateOut); err != nil {
+			if err := withSQLiteMaintenance(migrateOut, true, func() error { return database.RestoreSQLite(migrateRestore, migrateOut) }); err != nil {
 				fmt.Println("restore failed:", err)
 				os.Exit(1)
 			}
 			fmt.Printf("Restored %s -> %s\n", migrateRestore, migrateOut)
 		case migrateDsn != "":
-			if err := database.MigrateData(src, migrateDsn); err != nil {
+			if err := migrateDatabaseFile(src, migrateDsn); err != nil {
 				fmt.Println("migration failed:", err)
 				os.Exit(1)
 			}
@@ -797,45 +814,49 @@ func main() {
 		if rest := settingCmd.Args(); len(rest) > 0 {
 			fmt.Printf("warning: ignored %q and any flags after it; put flags before positional arguments\n", strings.Join(rest, " "))
 		}
-		if reset {
-			if err = resetSetting(); err != nil {
-				return
+		err = withCLIWorkingDatabase(func() error {
+			if reset {
+				if err := resetSetting(); err != nil {
+					return err
+				}
+			} else if err := updateSetting(port, username, password, webBasePath, listenIP, resetTwoFactor); err != nil {
+				return err
 			}
-		} else {
-			if err = updateSetting(port, username, password, webBasePath, listenIP, resetTwoFactor); err != nil {
-				return
+			if webCertFile != "" || webKeyFile != "" {
+				updateCert(webCertFile, webKeyFile)
 			}
-		}
-		if disableFrontProxy {
-			if err = disableFrontProxySetting(); err != nil {
-				return
+			if disableFrontProxy {
+				if err := disableFrontProxySetting(); err != nil {
+					return err
+				}
 			}
-		}
-		if openClosedPorts {
-			if err = openClosedPortsSetting(); err != nil {
-				return
+			if openClosedPorts {
+				if err := openClosedPortsSetting(); err != nil {
+					return err
+				}
 			}
-		}
-		if webCertFile != "" || webKeyFile != "" {
-			updateCert(webCertFile, webKeyFile)
-		}
-		if show {
-			showSetting(show)
-		}
-		if getListen {
-			GetListenIP(getListen)
-		}
-		if getCert {
-			GetCertificate(getCert)
-		}
-		if getApiToken {
-			GetApiToken(getApiToken, tokenName, tokenScope)
-		}
-		if (tgbottoken != "") || (tgbotchatid != "") || (tgbotRuntime != "") {
-			updateTgbotSetting(tgbottoken, tgbotchatid, tgbotRuntime)
-		}
-		if enabletgbot {
-			updateTgbotEnableSts(enabletgbot)
+			if show {
+				showSetting(show)
+			}
+			if getListen {
+				GetListenIP(getListen)
+			}
+			if getCert {
+				GetCertificate(getCert)
+			}
+			if getApiToken {
+				GetApiToken(getApiToken, tokenName, tokenScope)
+			}
+			if tgbottoken != "" || tgbotchatid != "" || tgbotRuntime != "" {
+				updateTgbotSetting(tgbottoken, tgbotchatid, tgbotRuntime)
+			}
+			if enabletgbot {
+				updateTgbotEnableSts(enabletgbot)
+			}
+			return nil
+		})
+		if err != nil {
+			log.Fatalf("settings command failed: %v", err)
 		}
 	case "cert":
 		err := settingCmd.Parse(os.Args[2:])
@@ -843,10 +864,16 @@ func main() {
 			fmt.Println(err)
 			return
 		}
-		if reset {
-			updateCert("", "")
-		} else {
-			updateCert(webCertFile, webKeyFile)
+		err = withCLIWorkingDatabase(func() error {
+			if reset {
+				updateCert("", "")
+			} else {
+				updateCert(webCertFile, webKeyFile)
+			}
+			return nil
+		})
+		if err != nil {
+			log.Fatalf("certificate settings command failed: %v", err)
 		}
 	default:
 		fmt.Println("Invalid subcommands")

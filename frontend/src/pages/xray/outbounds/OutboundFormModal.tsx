@@ -143,7 +143,7 @@ export default function OutboundFormModal({
 
   /*
    * Parse a share link (vmess:// / vless:// / trojan:// / ss:// /
-   * hysteria2:// / wireguard:// / vpn://) and replace form state with the result.
+   * hysteria2:// / wireguard:// / masque:// / vpn://) and replace form state with the result.
    * The current tag is preserved when the parsed link doesn't carry one.
    */
   async function importLink() {
@@ -671,7 +671,7 @@ export default function OutboundFormModal({
                       <Input.Search
                         aria-label={t('pages.clients.link')}
                         value={linkInput}
-                        placeholder="vmess:// vless:// trojan:// ss:// hysteria2:// wireguard://"
+                        placeholder="vmess:// vless:// trojan:// ss:// hysteria2:// wireguard:// masque://"
                         enterButton="Import"
                         onChange={(e) => setLinkInput(e.target.value)}
                         onSearch={importLink}

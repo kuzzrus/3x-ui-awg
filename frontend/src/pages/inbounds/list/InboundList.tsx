@@ -33,6 +33,7 @@ import { useTproxyEnginesQuery } from '@/api/queries/useTproxyEnginesQuery';
 
 import { buildRowActionsMenu } from './RowActions';
 import { useInboundColumns } from './useInboundColumns';
+import { readInboundSort, writeInboundSort, type InboundSortState } from './sortState';
 import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
 import InboundStatsModal from './InboundStatsModal';
 import type { DBInboundRecord, GeneralAction, InboundListProps, RowAction } from './types';
@@ -51,6 +52,7 @@ function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
 export default function InboundList({
   dbInbounds,
   clientCount,
+  clientCountsPending,
   lastOnlineMap: _lastOnlineMap,
   inboundSpeed,
   expireDiff,
@@ -69,6 +71,7 @@ export default function InboundList({
   const { t } = useTranslation();
   const [statsRecord, setStatsRecord] = useState<DBInboundRecord | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
+  const [sortState, setSortState] = useState<InboundSortState | null>(readInboundSort);
   // Node filter (#4997): 'all' shows everything, 0 is the local-panel
   // sentinel (inbounds without a nodeId), otherwise a node id. Session-only.
   const [nodeFilter, setNodeFilter] = useState<number | 'all'>('all');
@@ -178,6 +181,11 @@ export default function InboundList({
     if (ok) setSelectedRowKeys([]);
   }, [onBulkDelete, selectedRowKeys]);
 
+  const resetSort = useCallback(() => {
+    setSortState(null);
+    writeInboundSort(null);
+  }, []);
+
   const columns = useInboundColumns({
     hasAnyRemark,
     hasAnySubSortIndex,
@@ -186,10 +194,12 @@ export default function InboundList({
     hostRemarksByInboundId,
     tproxyEngines,
     clientCount,
+    clientCountsPending,
     inboundSpeed,
     subEnable,
     expireDiff,
     trafficDiff,
+    sortState,
     onRowAction,
     onSwitchEnable,
   });
@@ -272,6 +282,16 @@ export default function InboundList({
             style={{ maxWidth: isMobile ? 110 : 200 }}
             aria-label={t('search')}
           />
+          {!isMobile && sortState !== null && (
+            <Button
+              size="small"
+              icon={<ReloadOutlined aria-hidden />}
+              onClick={resetSort}
+              data-testid="inbound-reset-sort"
+            >
+              {t('pages.inbounds.resetSortOrder')}
+            </Button>
+          )}
           {selectedRowKeys.length > 0 && (
             <>
               <Tag
@@ -358,6 +378,7 @@ export default function InboundList({
                               subEnable,
                               t,
                               isMobile: true,
+                              canMove: nodesById.size > 0,
                               hasClients: (clientCount[record.id]?.clients || 0) > 0,
                             }),
                             onClick: ({ key }) =>
@@ -387,6 +408,16 @@ export default function InboundList({
             rowSelection={{
               selectedRowKeys,
               onChange: (keys: Key[]) => setSelectedRowKeys(keys as number[]),
+            }}
+            onChange={(_pagination, _filters, sorter, extra) => {
+              if (extra.action !== 'sort') return;
+              const one = Array.isArray(sorter) ? sorter[0] : sorter;
+              const next =
+                one?.order && one.columnKey != null
+                  ? { columnKey: String(one.columnKey), order: one.order }
+                  : null;
+              setSortState(next);
+              writeInboundSort(next);
             }}
             pagination={paginationFor(visibleInbounds)}
             scroll={{ x: tableScrollX }}

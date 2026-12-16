@@ -55,15 +55,22 @@ func (r *AgentRuntime) AddUser(context.Context, *model.Inbound, map[string]any) 
 
 func (r *AgentRuntime) RemoveUser(context.Context, *model.Inbound, string) error { return nil }
 
-func (r *AgentRuntime) UpdateUser(context.Context, *model.Inbound, string, model.Client) error {
-	return nil
+// The calls below only mark the node dirty; the next push carries the change, so nothing is pending downstream.
+func (r *AgentRuntime) UpdateUser(context.Context, *model.Inbound, string, model.Client) (ClientApplyResult, error) {
+	return ClientApplyResult{}, nil
 }
 
-func (r *AgentRuntime) DeleteUser(context.Context, *model.Inbound, string) error { return nil }
+func (r *AgentRuntime) DeleteUser(context.Context, *model.Inbound, string) (ClientApplyResult, error) {
+	return ClientApplyResult{}, nil
+}
 
-func (r *AgentRuntime) AddClient(context.Context, *model.Inbound, model.Client) error { return nil }
+func (r *AgentRuntime) AddClient(context.Context, *model.Inbound, model.Client) (ClientApplyResult, error) {
+	return ClientApplyResult{}, nil
+}
 
-func (r *AgentRuntime) DeleteClient(context.Context, string) error { return nil }
+func (r *AgentRuntime) DeleteClient(context.Context, string) (ClientApplyResult, error) {
+	return ClientApplyResult{}, nil
+}
 
 func (r *AgentRuntime) RestartXray(ctx context.Context) error {
 	client, err := r.Client()

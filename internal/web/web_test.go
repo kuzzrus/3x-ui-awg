@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -97,7 +98,7 @@ func TestStopPanelOnlyStopsFrontProxy(t *testing.T) {
 	}
 
 	s := NewServer(nil)
-	if err := s.stop(false, true); err != nil {
+	if err := s.stop(context.Background(), false, true); err != nil {
 		t.Fatalf("stop(false, true): %v", err)
 	}
 

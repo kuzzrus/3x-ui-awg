@@ -1,11 +1,11 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, QRCode, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, QRCode, Tag, Tooltip, message } from 'antd';
 import { CopyOutlined, DownloadOutlined, PictureOutlined } from '@ant-design/icons';
 
 import { ClipboardManager, FileManager } from '@/utils';
-import { fitsInQrCode } from '@/lib/xray/inbound-link';
 import { activateOnKey } from '@/utils/a11y';
+import { fitsInQrCode } from './capacity';
 import './QrPanel.css';
 
 interface QrPanelProps {
@@ -66,7 +66,7 @@ export default function QrPanel({
   const { t } = useTranslation();
   const [messageApi, messageContextHolder] = message.useMessage();
   const qrRef = useRef<HTMLDivElement | null>(null);
-  const renderQr = showQr && fitsInQrCode(value);
+  const qrFits = fitsInQrCode(value);
 
   async function copy() {
     const ok = await ClipboardManager.copyText(value);
@@ -111,7 +111,7 @@ export default function QrPanel({
             onClick={copy}
           />
         </Tooltip>
-        {renderQr && (
+        {showQr && qrFits && (
           <Tooltip title={t('downloadImage')}>
             <Button
               size="small"
@@ -132,7 +132,8 @@ export default function QrPanel({
           </Tooltip>
         )}
       </div>
-      {renderQr && (
+      {showQr && !qrFits && <Alert type="info" showIcon title={t('qrTooLong')} />}
+      {showQr && qrFits && (
         <div
           ref={qrRef}
           className="qr-panel-canvas"
