@@ -286,15 +286,27 @@ function mockWorstCaseClientsApi(pinned: boolean) {
   };
 }
 
+// The element that scrolls the table sideways. The fork fits the table body to the viewport
+// (`scroll.y`), and antd then renders the header and the body as two tables, so the body takes
+// the place of `.ant-table-content`.
+function tableScroller(canvasElement: HTMLElement): HTMLElement | null {
+  return canvasElement.querySelector<HTMLElement>('.ant-table-body, .ant-table-content');
+}
+
 async function assertTableFitsWithoutOverflow(canvasElement: HTMLElement) {
-  const tableContent = canvasElement.querySelector<HTMLElement>('.ant-table-content');
+  const tableContent = tableScroller(canvasElement);
   expect(tableContent).not.toBeNull();
   const contentRect = tableContent!.getBoundingClientRect();
 
   // Allow 1px subpixel rounding tolerance across zoom/DPR levels.
   expect(tableContent!.scrollWidth).toBeLessThanOrEqual(tableContent!.clientWidth + 1);
 
-  const headers = Array.from(tableContent!.querySelectorAll<HTMLElement>('thead th'));
+  // The header sits beside the body when the body scrolls; the empty cell that antd adds above
+  // the scrollbar is not a column.
+  const tableParts = tableContent!.closest<HTMLElement>('.ant-table-container') ?? tableContent!;
+  const headers = Array.from(
+    tableParts.querySelectorAll<HTMLElement>('thead th:not(.ant-table-cell-scrollbar)'),
+  );
   const lastHeader = headers[headers.length - 1];
   expect(lastHeader).toBeDefined();
   const lastHeaderRect = lastHeader!.getBoundingClientRect();
@@ -350,7 +362,7 @@ export const DesktopLayoutFit: Story = {
     const shell = canvas.getByTestId('clients-layout-shell');
     shell.style.width = '1024px';
     await waitFor(() => {
-      const tableContent = canvasElement.querySelector<HTMLElement>('.ant-table-content');
+      const tableContent = tableScroller(canvasElement);
       expect(tableContent!.scrollWidth).toBeGreaterThan(tableContent!.clientWidth);
     });
   },
