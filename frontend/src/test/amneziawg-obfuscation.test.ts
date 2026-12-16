@@ -177,9 +177,13 @@ describe('generateAwgObfuscation client version presets', () => {
     const v31WithoutKey = { ...generateAwgObfuscation('3.1'), headerProtectionKey: '' };
     expect(awgClientVersion(v31WithoutKey)).toBe('3.1');
     expect(awgClientVersion({ ...v10, keepaliveTimeout: '8-12' })).toBe('3.1');
-    // The save keeps a blank-looking value and every emitter writes its line.
+    // The save keeps a blank-looking I slot and every emitter writes its line.
     expect(awgClientVersion({ ...v10, i1: ' ' })).toBe('2.0');
-    expect(awgClientVersion({ ...v10, rekeyTimeout: ' ' })).toBe('3.1');
+    // It blanks spaces in the key, the padding and the timers, which no emitter writes.
+    expect(awgClientVersion({ ...v10, rekeyTimeout: ' ' })).toBe('1.0');
+    expect(
+      awgClientVersion({ ...v10, headerProtectionKey: '  ', contentPaddingAddition: ' ' }),
+    ).toBe('1.0');
   });
 
   // What the inbound form sends: the form schema, then the wire adapter.

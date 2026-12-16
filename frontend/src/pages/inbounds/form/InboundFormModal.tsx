@@ -447,10 +447,8 @@ export default function InboundFormModal({
   // Curve25519 keypair member -- generatePresharedKey (32 unclamped random
   // bytes) is the correct primitive, matching how a WireGuard PSK is
   // generated, not generateKeypair/generatePrivateKey's X25519 clamping.
-  // Deliberately its own action, separate from the obfuscation presets of
-  // the client-version picker: turning on header protection is a
-  // compatibility-breaking decision an admin should make explicitly, so only
-  // choosing 3.1 there or this button does it, never a reroll within 1.0 or 2.0.
+  // Its own action: header protection breaks older clients, so only this button or the 3.1 preset
+  // turns it on, never a reroll within 1.0 or 2.0.
   const regenInboundAwgHeaderProtectionKey = () => {
     setV(
       'settings.server.headerProtectionKey',

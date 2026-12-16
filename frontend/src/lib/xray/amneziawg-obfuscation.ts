@@ -181,7 +181,8 @@ export function awgClientVersion(server: unknown): AwgClientVersion {
     o.keepaliveTimeout,
     o.maxHandshakeAttempts,
   ];
-  if (o.randomTrailers || o.disableCookies || v3Lines.some(isSet)) return '3.1';
+  // The save blanks spaces in these seven (it trims the key and canonicalizes the ranges), so they set nothing.
+  if (o.randomTrailers || o.disableCookies || v3Lines.some((v) => v.trim() !== '')) return '3.1';
   const hRange = [o.h1, o.h2, o.h3, o.h4].some((h) => h.includes('-'));
   const signature = [o.i1, o.i2, o.i3, o.i4, o.i5].some(isSet);
   if (o.s3 > 0 || o.s4 > 0 || signature || hRange) return '2.0';
