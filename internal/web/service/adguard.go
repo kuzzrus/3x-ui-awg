@@ -23,7 +23,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray/geodata"
 )
 
-const adGuardTimeout = 20 * time.Second
+// adGuardTimeout bounds one list: its download and compilation. A variable, so that a test can shrink it.
+var adGuardTimeout = 20 * time.Second
 
 var adGuardClient = &http.Client{
 	Timeout: adGuardTimeout,
@@ -106,7 +107,8 @@ func removeAdGuardAssets(sources, keep []string) {
 }
 
 func (s *SettingService) saveAdGuardTemplate(ctx context.Context, base, raw string, sources []string) error {
-	ctx, cancel := context.WithTimeout(ctx, adGuardTimeout)
+	// Every list gets its own deadline; the waits and the publication share one more.
+	ctx, cancel := context.WithTimeout(ctx, adGuardTimeout*time.Duration(len(sources)+1))
 	defer cancel()
 	previous := storedAdGuardLists(base)
 	var staged []*stagedAdGuardList
@@ -124,7 +126,7 @@ func (s *SettingService) saveAdGuardTemplate(ctx context.Context, base, raw stri
 		if _, err := adGuardToken(source); err == nil {
 			continue
 		}
-		list, err := stageAdGuardList(ctx, source)
+		list, err := stageAdGuardListWithin(ctx, source)
 		if err != nil {
 			return fmt.Errorf("AdGuard list %d: %w", i+1, err)
 		}
@@ -171,6 +173,12 @@ type stagedAdGuardList struct {
 	dir, file, source string
 	changed           bool
 	active            int
+}
+
+func stageAdGuardListWithin(ctx context.Context, source string) (*stagedAdGuardList, error) {
+	ctx, cancel := context.WithTimeout(ctx, adGuardTimeout)
+	defer cancel()
+	return stageAdGuardList(ctx, source)
 }
 
 func stageAdGuardList(ctx context.Context, source string) (*stagedAdGuardList, error) {

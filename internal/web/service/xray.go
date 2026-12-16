@@ -1878,9 +1878,8 @@ type configScope struct {
 	tags  []string
 }
 
-// runtimeRouting drops `enabled: false` rules and those `nodeTags` keeps out of this scope, strips the
-// panel-only `enabled`/`comment`/`nodeTags` keys from the rest and inserts the imported blocklists after
-// the internal API rule, only in the generated config: the stored template is never modified.
+// runtimeRouting drops disabled rules and those `nodeTags` keeps out of this scope, strips the panel-only keys
+// and inserts the blocklists after the API rule, in the generated config only.
 func runtimeRouting(routerCfg json_util.RawMessage, scope configScope, blocklists []string) json_util.RawMessage {
 	if len(routerCfg) == 0 {
 		return routerCfg

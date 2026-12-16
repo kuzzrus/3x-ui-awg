@@ -9,10 +9,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 )
 
-// The lists are compiled into geo files of the panel's own asset folder. The rule that names one must
-// reach the panel's own core, and no agent node's config, which would otherwise ask its core for a
-// category it does not hold (the panel sends an agent a geo file only while the agent lacks the name,
-// so a refreshed list could never reach it).
+// The blocklist rule names a geo file of the panel's own asset folder: it reaches the panel's core only,
+// as a refreshed list could never reach an agent (the panel sends a geo file by name, not by content).
 func TestAdGuardRuleReachesThePanelsCoreAndNoAgentConfig(t *testing.T) {
 	setupSettingTestDB(t)
 	source := adGuardServer(t, func(w http.ResponseWriter, _ *http.Request) {

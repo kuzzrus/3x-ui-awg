@@ -78,7 +78,7 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/portguard/rollback", a.portGuardRollback)
 	g.POST("/adguard/:action", allowSlowAction, a.adGuard)
 	g.POST("/pia/:action", a.pia)
-	g.POST("/update", a.updateSetting)
+	g.POST("/update", allowSlowAction, a.updateSetting)
 	g.POST("/resetOutboundsTraffic", a.resetOutboundsTraffic)
 	g.POST("/testOutbound", a.testOutbound)
 	g.POST("/testOutbounds", a.testOutbounds)
