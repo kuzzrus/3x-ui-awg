@@ -640,6 +640,54 @@ func TestServeConnEndsWithItsContextAndCancelsTheRequestsInFlight(t *testing.T) 
 	}
 }
 
+// slowCloseConn holds its Close until released, as the close of a WebSocket does while its goodbye is being written.
+type slowCloseConn struct {
+	net.Conn
+	closing chan struct{} // closed when the first Close has begun
+	release chan struct{}
+	begun   sync.Once
+	closed  atomic.Bool
+}
+
+func (c *slowCloseConn) Close() error {
+	c.begun.Do(func() { close(c.closing) })
+	<-c.release
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+func TestServeConnReturnsOnlyOnceItsConnectionIsClosed(t *testing.T) {
+	_, agentEnd := tcpPair(t)
+	conn := &slowCloseConn{Conn: agentEnd, closing: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		ServeConn(ctx, conn, &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})
+	}()
+	cancel()
+	select {
+	case <-conn.closing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end of the context never reached the connection")
+	}
+	// Returning here lets the loop of the agent move on, or end, while the master can still be answered.
+	select {
+	case <-served:
+		t.Fatal("ServeConn returned while its connection was still open")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(conn.release)
+	select {
+	case <-served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ServeConn did not return once its connection was closed")
+	}
+	if !conn.closed.Load() {
+		t.Fatal("ServeConn returned before the connection was closed")
+	}
+}
+
 // muteConn drops what is written to it once muted, as a path that has gone dead without closing does.
 type muteConn struct {
 	net.Conn
