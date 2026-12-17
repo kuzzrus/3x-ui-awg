@@ -114,3 +114,29 @@ func TestAgentClientSendsNothingForAFileItCannotRead(t *testing.T) {
 		t.Fatalf("agent saw %+v, want no request", calls)
 	}
 }
+
+func TestAgentClientAsksForTheDigestsOfTheNamedGeoFilesOnly(t *testing.T) {
+	const digest = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	agent := startStubAgent(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		writeJSONReply(w, http.StatusOK, agentproto.GeoFiles{Files: []agentproto.GeoFile{
+			{Name: "geoip.dat", Size: 12},
+			{Name: "geosite_3xui_adguard_x.dat", Size: 7, Sha256: digest},
+		}})
+	})
+	client, err := NewAgentClient(agent.node, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := client.GeoWithSums(context.Background(), []string{"a.dat", "b.dat"})
+	if err != nil || len(got.Files) != 2 || got.Files[1].Sha256 != digest || got.Files[0].Sha256 != "" {
+		t.Fatalf("GeoWithSums = %+v, %v, want the files as the agent gave them, the digest on the second", got, err)
+	}
+	if _, err := client.Geo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	calls := agent.calls()
+	if len(calls) != 2 || calls[0].query != agentproto.QueryGeoSums+"=a.dat%2Cb.dat" || calls[1].query != "" {
+		t.Fatalf("agent saw %+v, want the names in the first listing and no query in the second", calls)
+	}
+}

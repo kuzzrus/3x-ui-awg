@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
@@ -106,7 +108,8 @@ func (s *AgentSyncService) warnOften(nodeID int, key, format string, args ...any
 }
 
 // geoFilesToSend lists the geo files the config needs that the agent does not hold and this panel
-// does. An agent from before the geo endpoint answers 404, and its config is pushed as it always was.
+// does, and the panel's own blocklist files whose content the agent holds in an older version. An agent
+// from before the geo endpoint answers 404, and its config is pushed as it always was.
 func (s *AgentSyncService) geoFilesToSend(ctx context.Context, n *model.Node, client *runtime.AgentClient, config []byte) ([]agentGeoFile, error) {
 	needed, rejected := agentGeoFilesNeeded(config)
 	for _, name := range rejected {
@@ -115,7 +118,15 @@ func (s *AgentSyncService) geoFilesToSend(ctx context.Context, n *model.Node, cl
 	if len(needed) == 0 {
 		return nil, nil
 	}
-	held, err := client.Geo(ctx)
+	// A blocklist file keeps its name when its list refreshes, and the category the config reads changes
+	// with the content, so for those the agent says what it holds and not only whether it holds it.
+	var panelOwned []string
+	for _, name := range needed {
+		if geodata.IsAdGuardFile(name) {
+			panelOwned = append(panelOwned, name)
+		}
+	}
+	held, err := client.GeoWithSums(ctx, panelOwned)
 	var answer *runtime.AgentError
 	switch {
 	case errors.As(err, &answer) && answer.Status == http.StatusNotFound:
@@ -123,23 +134,73 @@ func (s *AgentSyncService) geoFilesToSend(ctx context.Context, n *model.Node, cl
 	case err != nil:
 		return nil, err
 	}
-	have := make(map[string]bool, len(held.Files))
+	have := make(map[string]agentproto.GeoFile, len(held.Files))
 	for _, file := range held.Files {
-		have[file.Name] = true
+		have[file.Name] = file
 	}
 	var missing []agentGeoFile
 	for _, name := range needed {
-		if have[name] {
+		agentFile, onAgent := have[name]
+		if onAgent && !geodata.IsAdGuardFile(name) {
 			continue
 		}
 		path := filepath.Join(assetDir(), name)
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > agentproto.MaxGeoBytes {
+		info, err := os.Stat(path)
+		usable := err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= agentproto.MaxGeoBytes
+		if onAgent && (!usable || agentHoldsCurrent(path, info, agentFile)) {
+			continue
+		}
+		if !usable {
 			s.warnOften(n.Id, "no copy "+name, "agent %s lacks the geo file %s, which this panel has no usable copy of either", n.Name, name)
 			continue
 		}
 		missing = append(missing, agentGeoFile{name: name, path: path})
 	}
 	return missing, nil
+}
+
+// agentHoldsCurrent says whether the agent's copy of a panel-owned file is the one at path: by digest when the
+// agent gave one, by size when it is an agent from before the digests, which cannot say more.
+func agentHoldsCurrent(path string, info os.FileInfo, agentFile agentproto.GeoFile) bool {
+	if agentFile.Sha256 == "" {
+		return agentFile.Size == info.Size()
+	}
+	sum, err := cachedFileSha256(path, info)
+	return err == nil && strings.EqualFold(sum, agentFile.Sha256)
+}
+
+// fileSums remembers the digest of a file for as long as its size and modification time stay as they were, since
+// every agent that is behind asks for the same few files in the same moment.
+var fileSums struct {
+	sync.Mutex
+	byPath map[string]fileSum
+}
+
+type fileSum struct {
+	size, modified int64
+	sum            string
+}
+
+func cachedFileSha256(path string, info os.FileInfo) (string, error) {
+	key := fileSum{size: info.Size(), modified: info.ModTime().UnixNano()}
+	fileSums.Lock()
+	cached, ok := fileSums.byPath[path]
+	fileSums.Unlock()
+	if ok && cached.size == key.size && cached.modified == key.modified {
+		return cached.sum, nil
+	}
+	sum, err := runtime.FileSha256(path)
+	if err != nil {
+		return "", err
+	}
+	key.sum = sum
+	fileSums.Lock()
+	if fileSums.byPath == nil {
+		fileSums.byPath = map[string]fileSum{}
+	}
+	fileSums.byPath[path] = key
+	fileSums.Unlock()
+	return sum, nil
 }
 
 // geoRetryDelay is the wait after the given number of failed uploads in a row.

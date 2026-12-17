@@ -1,34 +1,49 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 )
 
-// The blocklist rule names a geo file of the panel's own asset folder: it reaches the panel's core only,
-// as a refreshed list could never reach an agent (the panel sends a geo file by name, not by content).
-func TestAdGuardRuleReachesThePanelsCoreAndNoAgentConfig(t *testing.T) {
+// The asset store lists a category in lower case, whatever case the compiler wrote.
+var adGuardTokenPattern = regexp.MustCompile(`(?i)ext:geosite_3xui_adguard_[0-9a-f]{32}\.dat:block-[0-9a-f]+`)
+
+// importedAdGuardTemplate saves a template with one imported list and the given outbounds, and answers the
+// token of the blocklist as a core reads it.
+func importedAdGuardTemplate(t *testing.T, outbounds string) string {
+	t.Helper()
 	setupSettingTestDB(t)
 	source := adGuardServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "||ads.example^")
 	})
-	const template = `{"adGuardLists":[%q],"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"blocked","protocol":"blackhole"}],` +
+	const template = `{"adGuardLists":[%q],"outbounds":%s,` +
 		`"routing":{"domainStrategy":"AsIs","rules":[{"outboundTag":"direct","network":"tcp"}]}}`
-	if err := (&XraySettingService{}).SaveXraySetting(fmt.Sprintf(template, source+"/list")); err != nil {
+	if err := (&XraySettingService{}).SaveXraySetting(fmt.Sprintf(template, source+"/list", outbounds)); err != nil {
 		t.Fatal(err)
 	}
-
 	panelCfg, err := (&XrayService{}).GetXrayConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(panelCfg.RouterConfig), `"ext:geosite_3xui_adguard_`) {
+	token := adGuardTokenPattern.FindString(string(panelCfg.RouterConfig))
+	if token == "" {
 		t.Fatalf("the panel's own core lost the blocklist rule: %s", panelCfg.RouterConfig)
 	}
+	return token
+}
+
+// The rule names a geo file of the panel's asset folder, which the panel sends to an agent with its config (and sends
+// again when the list refreshes), so every agent config carries the rule the panel's own core does.
+func TestAdGuardRuleReachesThePanelsCoreAndEveryAgentConfig(t *testing.T) {
+	token := importedAdGuardTemplate(t, `[{"tag":"direct","protocol":"freedom"},{"tag":"blocked","protocol":"blackhole"}]`)
+	file := strings.Split(token, ":")[1]
 
 	for name, scope := range map[string]configScope{
 		"an agent without node tags": {agent: true},
@@ -38,8 +53,52 @@ func TestAdGuardRuleReachesThePanelsCoreAndNoAgentConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if strings.Contains(string(agentCfg.RouterConfig), "ext:") || strings.Contains(string(agentCfg.RouterConfig), "geosite_3xui_adguard") {
-			t.Fatalf("%s got the blocklist rule, whose geo file it does not hold: %s", name, agentCfg.RouterConfig)
+		if got := adGuardTokenPattern.FindString(string(agentCfg.RouterConfig)); got != token {
+			t.Fatalf("%s reads %q, want the token of the panel's core %q: %s", name, got, token, agentCfg.RouterConfig)
 		}
+		body, err := json.Marshal(agentCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names, _ := agentGeoFilesNeeded(body); !slices.Contains(names, file) {
+			t.Fatalf("%s: the files its config needs are %q, want %s among them, so that the panel sends it", name, names, file)
+		}
+	}
+}
+
+// An agent that a nodeTags filter leaves without the blocked outbound still blocks the matches: they go to the
+// blackhole that stands in for a missing outbound, as for any rule whose outbound the node lacks.
+func TestAdGuardRuleOfAnAgentWithoutTheBlockedOutboundGoesToTheBlackhole(t *testing.T) {
+	token := importedAdGuardTemplate(t, `[{"tag":"direct","protocol":"freedom"},{"tag":"blocked","protocol":"blackhole","nodeTags":["eu"]}]`)
+
+	ruleTarget := func(tags []string) string {
+		t.Helper()
+		cfg, left, _, err := (&XrayService{}).newConfigFromTemplate(database.GetDB(), configScope{agent: true, tags: tags})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repairLeftOut(cfg, left)
+		var routing struct {
+			Rules []struct {
+				Domain      []string `json:"domain"`
+				OutboundTag string   `json:"outboundTag"`
+			} `json:"rules"`
+		}
+		if err := json.Unmarshal(cfg.RouterConfig, &routing); err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range routing.Rules {
+			if slices.Contains(rule.Domain, token) {
+				return rule.OutboundTag
+			}
+		}
+		t.Fatalf("an agent tagged %q has no blocklist rule: %s", tags, cfg.RouterConfig)
+		return ""
+	}
+	if got := ruleTarget([]string{"eu"}); got != "blocked" {
+		t.Fatalf("an agent that has the blocked outbound sends the matches to %q, want blocked", got)
+	}
+	if got := ruleTarget([]string{"us"}); got != missingOutboundTag {
+		t.Fatalf("an agent without the blocked outbound sends the matches to %q, want the blackhole %q", got, missingOutboundTag)
 	}
 }

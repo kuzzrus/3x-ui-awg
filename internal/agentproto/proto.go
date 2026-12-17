@@ -39,9 +39,12 @@ const (
 	// channel instead of the latest release.
 	QueryUpdateDev = "dev"
 
-	// The PathGeo PUT names the file and carries the SHA-256 of its content as query parameters.
+	// The PathGeo PUT names the file and carries the SHA-256 of its content as query parameters. The GET takes
+	// QueryGeoSums, the comma-separated names whose SHA-256 it adds to the listing, at most MaxGeoSums of them.
 	QueryGeoName   = "name"
 	QueryGeoSha256 = "sha256"
+	QueryGeoSums   = "sums"
+	MaxGeoSums     = 32
 
 	// The PathLogs query: how many lines, and the least severe level to include.
 	QueryLogCount = "count"
@@ -224,10 +227,12 @@ type Logs struct {
 	Lines []string `json:"lines"`
 }
 
-// GeoFile is a geo database in the agent's asset folder.
+// GeoFile is a geo database in the agent's asset folder. Sha256 is its digest, given only for the names that
+// QueryGeoSums asked for; an agent from before it never gives one.
 type GeoFile struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Sha256 string `json:"sha256,omitempty"`
 }
 
 type GeoFiles struct {

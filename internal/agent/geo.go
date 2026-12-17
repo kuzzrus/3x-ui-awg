@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
@@ -29,26 +31,86 @@ const (
 // maxGeoBytes is a variable so a test can shrink it.
 var maxGeoBytes int64 = agentproto.MaxGeoBytes
 
-// getGeo lists the geo files the core reads, so the master can send the ones its config needs.
-func (s *Server) getGeo(w http.ResponseWriter, _ *http.Request) {
+// getGeo lists the geo files the core reads, so the master can send the ones its config needs. The files
+// that QueryGeoSums names come with their SHA-256, which tells a file the master holds from one that changed.
+func (s *Server) getGeo(w http.ResponseWriter, r *http.Request) {
 	entries, err := os.ReadDir(s.geoDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	asked := geoSumNames(r.URL.Query().Get(agentproto.QueryGeoSums))
 	files := []agentproto.GeoFile{}
 	for _, entry := range entries {
 		if !agentproto.ValidGeoName(entry.Name()) {
 			continue
 		}
 		// Stat, not the entry: a file linked in from a shared asset folder counts as held.
-		info, err := os.Stat(filepath.Join(s.geoDir, entry.Name()))
+		path := filepath.Join(s.geoDir, entry.Name())
+		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		files = append(files, agentproto.GeoFile{Name: entry.Name(), Size: info.Size()})
+		file := agentproto.GeoFile{Name: entry.Name(), Size: info.Size()}
+		if asked[entry.Name()] {
+			file.Sha256 = s.geoSums.of(entry.Name(), path, info)
+		}
+		files = append(files, file)
 	}
 	writeJSON(w, http.StatusOK, agentproto.GeoFiles{Files: files})
+}
+
+// geoSumNames is the set of valid names in a comma-separated list, the first agentproto.MaxGeoSums of them.
+func geoSumNames(list string) map[string]bool {
+	names := map[string]bool{}
+	for name := range strings.SplitSeq(list, ",") {
+		if len(names) >= agentproto.MaxGeoSums {
+			break
+		}
+		if agentproto.ValidGeoName(name) {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+// geoSumCache keeps the SHA-256 of a geo file for as long as its size and modification time stay as they were.
+type geoSumCache struct {
+	mu      sync.Mutex
+	entries map[string]geoSumEntry
+}
+
+type geoSumEntry struct {
+	size, modified int64
+	sum            string
+}
+
+// of is the SHA-256 of the file at path, or "" when it cannot be read, which the master reads as not knowing.
+func (c *geoSumCache) of(name, path string, info os.FileInfo) string {
+	entry := geoSumEntry{size: info.Size(), modified: info.ModTime().UnixNano()}
+	c.mu.Lock()
+	cached, ok := c.entries[name]
+	c.mu.Unlock()
+	if ok && cached.size == entry.size && cached.modified == entry.modified {
+		return cached.sum
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return ""
+	}
+	entry.sum = hex.EncodeToString(digest.Sum(nil))
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = map[string]geoSumEntry{}
+	}
+	c.entries[name] = entry
+	c.mu.Unlock()
+	return entry.sum
 }
 
 // putGeo stores a geo file under the name the master gave it, once the bytes read match the

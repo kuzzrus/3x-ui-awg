@@ -29,6 +29,7 @@ type Server struct {
 	secret   string
 	guid     string
 	geoDir   string
+	geoSums  geoSumCache
 	updater  *updater
 	sidecars *sidecarHost
 	decoy    *decoyHost
