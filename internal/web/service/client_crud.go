@@ -1980,9 +1980,8 @@ func (s *ClientService) updateBatchedNonTunnel(
 		if !wp.changed && (!wasTrafficDisabled || !wp.newClient.Enable) {
 			continue
 		}
-		// A sidecar learns a client's credential only from the inbound it is reconciled with, and the
-		// comparison below reads the fields of an Xray user alone, so an edit of such a credential
-		// must always push.
+		// A sidecar learns a credential only from the inbound it is reconciled with and the comparison below
+		// reads Xray user fields alone, so an edit of such a credential must always push.
 		if !servedOutsideXray(wp.inbound.Protocol) &&
 			wp.oldClient.Enable && wp.newClient.Enable &&
 			wp.oldClient.Reverse == nil && wp.newClient.Reverse == nil &&

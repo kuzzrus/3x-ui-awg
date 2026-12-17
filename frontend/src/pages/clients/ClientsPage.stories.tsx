@@ -286,9 +286,8 @@ function mockWorstCaseClientsApi(pinned: boolean) {
   };
 }
 
-// The element that scrolls the table sideways. The fork fits the table body to the viewport
-// (`scroll.y`), and antd then renders the header and the body as two tables, so the body takes
-// the place of `.ant-table-content`.
+// The element that scrolls the table sideways: the fork fits the table body to the viewport, so antd
+// renders the header and the body as two tables and the body replaces `.ant-table-content`.
 function tableScroller(canvasElement: HTMLElement): HTMLElement | null {
   return canvasElement.querySelector<HTMLElement>('.ant-table-body, .ant-table-content');
 }

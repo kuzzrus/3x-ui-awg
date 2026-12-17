@@ -480,12 +480,8 @@ func updateSetting(port int, username string, password string, webBasePath strin
 	return nil
 }
 
-// disableFrontProxySetting turns the built-in reverse proxy off by writing
-// straight to the database, so it works over SSH when a misconfigured door
-// has made the panel itself unreachable. Restart the panel afterwards. It works on the database that
-// withCLIWorkingDatabase opened under the maintenance lease and never initializes it again: a second
-// InitDB closes that pool and runs the schema work and the data migrations outside the lease, beside a
-// live panel or a pending restore.
+// disableFrontProxySetting turns the built-in reverse proxy off straight in the database, so it works over SSH
+// when a misconfigured door has made the panel unreachable (restart it afterwards); it never calls InitDB again.
 func disableFrontProxySetting() error {
 	settingService := service.SettingService{}
 	if err := settingService.SetFrontProxyEnable(false); err != nil {
@@ -496,9 +492,8 @@ func disableFrontProxySetting() error {
 	return nil
 }
 
-// openClosedPortsSetting forgets the ports the panel closed in the firewall and removes its rules, so that it works over SSH
-// when a closed port has made the panel unreachable. The state goes first, so that a panel that restarts does not close them again.
-// Like the other setting helpers it works on the database that withCLIWorkingDatabase opened under the maintenance lease.
+// openClosedPortsSetting forgets the ports the panel closed in the firewall and removes its rules, so it works over SSH when a
+// closed port has made the panel unreachable. The state goes first, so a restarting panel does not close them again.
 func openClosedPortsSetting() error {
 	if err := (&service.SettingService{}).SetPortGuardState(""); err != nil {
 		fmt.Println("Failed to forget the closed ports:", err)

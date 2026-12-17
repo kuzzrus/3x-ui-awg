@@ -2,10 +2,8 @@
 
 package main
 
-// The setting command opens the database once, under the maintenance lease (withCLIWorkingDatabase),
-// and every flag works on that connection. A helper that initializes the database again closes the pool
-// the wrapper published and runs the schema work and the data migrations outside the lease, beside a
-// live panel or a pending restore.
+// The setting command opens the database once, under the maintenance lease, and every flag works on that
+// connection; a helper that initializes it again runs schema work and migrations outside the lease.
 
 import (
 	"testing"
