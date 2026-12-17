@@ -640,51 +640,58 @@ func TestServeConnEndsWithItsContextAndCancelsTheRequestsInFlight(t *testing.T) 
 	}
 }
 
-// slowCloseConn holds its Close until released, as the close of a WebSocket does while its goodbye is being written.
-type slowCloseConn struct {
-	net.Conn
-	closing chan struct{} // closed when the first Close has begun
-	release chan struct{}
-	begun   sync.Once
-	closed  atomic.Bool
+// wsSilent accepts a WebSocket and only listens, as a master with nothing to say yet does.
+func wsSilent(t *testing.T) *httptest.Server {
+	t.Helper()
+	upgrader := websocket.Upgrader{Subprotocols: []string{ConnectProtocol}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		conn := NewConn(ws, nil)
+		_, _ = io.Copy(io.Discard, conn)
+		conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
-func (c *slowCloseConn) Close() error {
-	c.begun.Do(func() { close(c.closing) })
-	<-c.release
-	c.closed.Store(true)
-	return c.Conn.Close()
-}
+// The goodbye of a Conn cannot be written on a stalled path, so its close takes its whole second. A ServeConn that
+// returned meanwhile would let the agent go on, or end, while the master could still be answered over it.
+func TestServeConnReturnsOnlyOnceItsConnHasFinishedClosing(t *testing.T) {
+	var stall *stallConn
+	dialer := websocket.Dialer{
+		Subprotocols: []string{ConnectProtocol},
+		NetDial: func(network, address string) (net.Conn, error) {
+			conn, err := net.Dial(network, address)
+			stall = &stallConn{Conn: conn}
+			return stall, err
+		},
+	}
+	ws, _, err := dialer.Dial("ws"+strings.TrimPrefix(wsSilent(t).URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed atomic.Bool
+	conn := NewConn(ws, func() { closed.Store(true) })
+	t.Cleanup(func() { conn.Close() })
 
-func TestServeConnReturnsOnlyOnceItsConnectionIsClosed(t *testing.T) {
-	_, agentEnd := tcpPair(t)
-	conn := &slowCloseConn{Conn: agentEnd, closing: make(chan struct{}), release: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
-	served := make(chan struct{})
+	finished := make(chan bool, 1)
 	go func() {
-		defer close(served)
 		ServeConn(ctx, conn, &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})
+		finished <- closed.Load()
 	}()
+	stall.stalled.Store(true)
 	cancel()
 	select {
-	case <-conn.closing:
+	case wasClosed := <-finished:
+		if !wasClosed {
+			t.Fatal("ServeConn returned before the close of its connection had finished")
+		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the end of the context never reached the connection")
-	}
-	// Returning here lets the loop of the agent move on, or end, while the master can still be answered.
-	select {
-	case <-served:
-		t.Fatal("ServeConn returned while its connection was still open")
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(conn.release)
-	select {
-	case <-served:
-	case <-time.After(10 * time.Second):
-		t.Fatal("ServeConn did not return once its connection was closed")
-	}
-	if !conn.closed.Load() {
-		t.Fatal("ServeConn returned before the connection was closed")
+		t.Fatal("ServeConn did not return after its context ended")
 	}
 }
 
