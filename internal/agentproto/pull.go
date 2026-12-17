@@ -73,6 +73,9 @@ func ServeConn(ctx context.Context, conn net.Conn, srv *http.Server) {
 	defer stop()
 	// Serve returns once the one connection has gone, since there is no other for its listener to hand out.
 	network.ServeHTTP(srv, &singleConnListener{conn: watched}, "Agent connection")
+	// The connection is marked gone a beat before its close has run, so wait for it here: an agent that has
+	// returned must answer nothing more.
+	_ = watched.Close()
 }
 
 // watchedConn tells when it was closed, whichever end did it.

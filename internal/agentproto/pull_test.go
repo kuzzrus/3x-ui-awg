@@ -640,6 +640,61 @@ func TestServeConnEndsWithItsContextAndCancelsTheRequestsInFlight(t *testing.T) 
 	}
 }
 
+// wsSilent accepts a WebSocket and only listens, as a master with nothing to say yet does.
+func wsSilent(t *testing.T) *httptest.Server {
+	t.Helper()
+	upgrader := websocket.Upgrader{Subprotocols: []string{ConnectProtocol}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		conn := NewConn(ws, nil)
+		_, _ = io.Copy(io.Discard, conn)
+		conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// The goodbye of a Conn cannot be written on a stalled path, so its close takes its whole second. A ServeConn that
+// returned meanwhile would let the agent go on, or end, while the master could still be answered over it.
+func TestServeConnReturnsOnlyOnceItsConnHasFinishedClosing(t *testing.T) {
+	var stall *stallConn
+	dialer := websocket.Dialer{
+		Subprotocols: []string{ConnectProtocol},
+		NetDial: func(network, address string) (net.Conn, error) {
+			conn, err := net.Dial(network, address)
+			stall = &stallConn{Conn: conn}
+			return stall, err
+		},
+	}
+	ws, _, err := dialer.Dial("ws"+strings.TrimPrefix(wsSilent(t).URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed atomic.Bool
+	conn := NewConn(ws, func() { closed.Store(true) })
+	t.Cleanup(func() { conn.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan bool, 1)
+	go func() {
+		ServeConn(ctx, conn, &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})
+		finished <- closed.Load()
+	}()
+	stall.stalled.Store(true)
+	cancel()
+	select {
+	case wasClosed := <-finished:
+		if !wasClosed {
+			t.Fatal("ServeConn returned before the close of its connection had finished")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ServeConn did not return after its context ended")
+	}
+}
+
 // muteConn drops what is written to it once muted, as a path that has gone dead without closing does.
 type muteConn struct {
 	net.Conn
