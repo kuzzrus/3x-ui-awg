@@ -10,15 +10,15 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray/geodata"
 )
 
-// dropMissingBlocklists leaves out of the routing the entries that read a category the panel-owned AdGuard file in dir no
-// longer holds, which a core refuses to start on; a rule left with no domain goes whole, as it would take more traffic.
-func dropMissingBlocklists(cfg *xray.Config, dir string) {
+// withoutMissingBlocklists is cfg as a core can start it, minus the routing entries that read a category of a panel-owned
+// AdGuard file in dir that is gone, and a rule left with no domain, which would take more traffic. cfg itself stays whole.
+func withoutMissingBlocklists(cfg *xray.Config, dir string) (*xray.Config, bool) {
 	if !bytes.Contains(cfg.RouterConfig, []byte("geosite_3xui_adguard_")) {
-		return
+		return cfg, false
 	}
 	var routing map[string]any
 	if json.Unmarshal(cfg.RouterConfig, &routing) != nil {
-		return
+		return cfg, false
 	}
 	rules, _ := routing["rules"].([]any)
 	store := geodata.NewStore(dir)
@@ -34,7 +34,7 @@ func dropMissingBlocklists(cfg *xray.Config, dir string) {
 		left := make([]any, 0, len(domains))
 		for _, entry := range domains {
 			if token, _ := entry.(string); blocklistMissing(store, token) {
-				logger.Warningf("agent: the blocklist %q is not in the file it names, so the core starts without it until the master sends a config that reads the file as it is", token)
+				logger.Warningf("agent: the blocklist %q is not in the file it names, so the core starts without it until the master sends the file and the config again", token)
 				changed = true
 				continue
 			}
@@ -48,12 +48,16 @@ func dropMissingBlocklists(cfg *xray.Config, dir string) {
 		}
 	}
 	if !changed {
-		return
+		return cfg, false
 	}
 	routing["rules"] = kept
-	if out, err := json.Marshal(routing); err == nil {
-		cfg.RouterConfig = out
+	out, err := json.Marshal(routing)
+	if err != nil {
+		return cfg, false
 	}
+	run := *cfg
+	run.RouterConfig = out
+	return &run, true
 }
 
 // blocklistMissing reports a token that reads a panel-owned AdGuard file in which its category is not, or that is not

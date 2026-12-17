@@ -64,63 +64,66 @@ func blockRule(tokens ...string) map[string]any {
 	return map[string]any{"type": "field", "domain": tokens, "outboundTag": "blocked"}
 }
 
-func TestDropMissingBlocklistsKeepsARuleWhoseCategoryIsInItsFile(t *testing.T) {
+func TestWithoutMissingBlocklistsKeepsARuleWhoseCategoryIsInItsFile(t *testing.T) {
 	dir := t.TempDir()
 	token := writeBlocklist(t, dir, "||ads.example^\n")
 	cfg := routingOf(t, apiRule, blockRule(token), userRule)
-	before := string(cfg.RouterConfig)
 
-	dropMissingBlocklists(cfg, dir)
-	if string(cfg.RouterConfig) != before {
-		t.Fatalf("routing changed though the category is there:\n%s\n%s", before, cfg.RouterConfig)
+	run, dropped := withoutMissingBlocklists(cfg, dir)
+	if dropped || run != cfg {
+		t.Fatalf("a config whose category is there came back changed (%v)", dropped)
 	}
 }
 
-func TestDropMissingBlocklistsLeavesOutTheRuleOfACategoryThatTheFileNoLongerHolds(t *testing.T) {
+func TestWithoutMissingBlocklistsLeavesOutTheRuleOfACategoryThatTheFileNoLongerHoldsAndKeepsTheConfigWhole(t *testing.T) {
 	dir := t.TempDir()
 	stale := writeBlocklist(t, dir, "||ads.example^\n")
 	writeBlocklist(t, dir, "||tracker.example^\n||other.example^\n") // the list refreshed under the same name
 	cfg := routingOf(t, apiRule, blockRule(stale), userRule)
+	before := string(cfg.RouterConfig)
 
-	dropMissingBlocklists(cfg, dir)
-	got := domainsOfRules(t, cfg)
-	if len(got) != 2 || got[0] != nil || !slices.Equal(got[1], []string{"domain:example.com"}) {
-		t.Fatalf("rules after the restart = %v, want the api rule and the manual rule, with no blocklist", got)
+	run, dropped := withoutMissingBlocklists(cfg, dir)
+	got := domainsOfRules(t, run)
+	if !dropped || len(got) != 2 || got[0] != nil || !slices.Equal(got[1], []string{"domain:example.com"}) {
+		t.Fatalf("rules to run = %v (%v), want the api rule and the manual rule, with no blocklist", got, dropped)
+	}
+	if string(cfg.RouterConfig) != before {
+		t.Fatalf("the saved config was changed: a later start must see the file again\n%s", cfg.RouterConfig)
 	}
 }
 
-func TestDropMissingBlocklistsLeavesOutTheRuleOfAFileThatIsNotThere(t *testing.T) {
+func TestWithoutMissingBlocklistsLeavesOutTheRuleOfAFileThatIsNotThere(t *testing.T) {
 	cfg := routingOf(t, apiRule, blockRule("ext:"+testBlocklistName+":block-0123456789abcdef01234567"), userRule)
 
-	dropMissingBlocklists(cfg, t.TempDir())
-	if got := domainsOfRules(t, cfg); len(got) != 2 {
-		t.Fatalf("rules = %v, want the rule of the missing file gone", got)
+	run, dropped := withoutMissingBlocklists(cfg, t.TempDir())
+	if got := domainsOfRules(t, run); !dropped || len(got) != 2 {
+		t.Fatalf("rules to run = %v (%v), want the rule of the missing file gone", got, dropped)
 	}
 }
 
-func TestDropMissingBlocklistsKeepsTheOtherEntriesOfARuleAndWhatItDoesNotOwn(t *testing.T) {
+func TestWithoutMissingBlocklistsKeepsTheOtherEntriesOfARuleAndWhatItDoesNotOwn(t *testing.T) {
 	dir := t.TempDir()
 	stale := writeBlocklist(t, dir, "||ads.example^\n")
 	writeBlocklist(t, dir, "||tracker.example^\n")
 	own := "ext:geosite_custom.dat:missing" // not the panel's, so the core is left to refuse it
 	cfg := routingOf(t, apiRule, blockRule(stale, "domain:example.com", own, "geosite:cn"))
 
-	dropMissingBlocklists(cfg, dir)
-	got := domainsOfRules(t, cfg)
+	run, _ := withoutMissingBlocklists(cfg, dir)
+	got := domainsOfRules(t, run)
 	if len(got) != 2 || !slices.Equal(got[1], []string{"domain:example.com", own, "geosite:cn"}) {
-		t.Fatalf("rules = %v, want only the stale blocklist entry gone", got)
+		t.Fatalf("rules to run = %v, want only the stale blocklist entry gone", got)
 	}
 }
 
 // A rule whose domains are all gone must not stay as the matchers it has left: it would take more traffic than before.
-func TestDropMissingBlocklistsDropsARuleWholeWhenNoDomainIsLeft(t *testing.T) {
+func TestWithoutMissingBlocklistsDropsARuleWholeWhenNoDomainIsLeft(t *testing.T) {
 	cfg := routingOf(t, apiRule, map[string]any{
 		"type": "field", "network": "tcp", "outboundTag": "blocked",
 		"domain": []string{"ext:" + testBlocklistName + ":block-0123456789abcdef01234567"},
 	})
 
-	dropMissingBlocklists(cfg, t.TempDir())
-	if got := domainsOfRules(t, cfg); len(got) != 1 {
-		t.Fatalf("rules = %v, want the tcp rule gone with its domain, not kept to match every tcp connection", got)
+	run, _ := withoutMissingBlocklists(cfg, t.TempDir())
+	if got := domainsOfRules(t, run); len(got) != 1 {
+		t.Fatalf("rules to run = %v, want the tcp rule gone with its domain, not kept to match every tcp connection", got)
 	}
 }

@@ -43,6 +43,18 @@ type applied struct {
 	restart  bool
 	body     []byte
 	cfg      *xray.Config
+	degraded bool // the core was started without blocklist entries whose category its file no longer holds
+}
+
+// withoutBlocklistsRevision marks the revision of a core that runs without them, so that the master sees the node
+// is not at the config it wants, sends the file and the config again, and the next start heals it.
+const withoutBlocklistsRevision = "+without-blocklists"
+
+func (a *applied) reportedRevision() string {
+	if a.degraded {
+		return a.revision + withoutBlocklistsRevision
+	}
+	return a.revision
 }
 
 // Core owns the Xray process: it applies pushed configs, goes back to the previous one
@@ -83,7 +95,7 @@ func (c *Core) Snapshot() Snapshot {
 	defer c.mu.Unlock()
 	s := Snapshot{XrayVersion: c.version, XrayError: c.lastError}
 	if c.current != nil {
-		s.Revision = c.current.revision
+		s.Revision = c.current.reportedRevision()
 	}
 	switch {
 	case c.runningLocked():
@@ -162,7 +174,7 @@ func (c *Core) apply(ctx context.Context, body []byte, restartOnUserRemoval bool
 	c.mu.Lock()
 	cur, running := c.current, c.runningLocked()
 	c.mu.Unlock()
-	if running && cur.revision == revision {
+	if running && cur.revision == revision && !cur.degraded {
 		return agentproto.AppliedNoop, c.persist(cur)
 	}
 
@@ -302,8 +314,8 @@ func (c *Core) stopProcess() {
 func (c *Core) start(ctx context.Context, a *applied) error {
 	c.forgetTakenPorts()
 	c.localize(a.cfg)
-	dropMissingBlocklists(a.cfg, config.GetBinFolderPath())
-	p := xray.NewProcess(a.cfg)
+	run, degraded := withoutMissingBlocklists(a.cfg, config.GetBinFolderPath())
+	p := xray.NewProcess(run)
 	if err := p.Start(); err != nil {
 		return fmt.Errorf("start xray: %w", err)
 	}
@@ -314,6 +326,7 @@ func (c *Core) start(ctx context.Context, a *applied) error {
 		return err
 	}
 	c.mu.Lock()
+	a.degraded = degraded
 	c.process, c.current, c.startedAt, c.version = p, a, time.Now().UnixMilli(), p.GetXrayVersion()
 	c.backoff, c.retryAt = 0, time.Time{}
 	c.mu.Unlock()
@@ -473,7 +486,7 @@ func (c *Core) Stats() (agentproto.Stats, error) {
 	c.mu.Lock()
 	p, startedAt := c.process, c.startedAt
 	if c.current != nil {
-		stats.ConfigRevision = c.current.revision
+		stats.ConfigRevision = c.current.reportedRevision()
 	}
 	c.mu.Unlock()
 	if p == nil || !p.IsRunning() {
