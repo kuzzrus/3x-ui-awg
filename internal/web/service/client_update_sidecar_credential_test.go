@@ -7,10 +7,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
-// A sidecar learns a client's credential only from the inbound it is reconciled with. The
-// comparison that lets an unchanged client skip the push reads the fields of an Xray user, so an
-// edit that changes nothing but a sidecar credential must still push the inbound; otherwise the
-// old credential keeps working on the device and the new one is refused.
+// A sidecar learns a client's credential only from the inbound push, and the unchanged-client check reads
+// Xray fields alone: an edit of only that credential must still push, or the device keeps the old one.
 func TestEditingOnlyTheCredentialOfASidecarClientReachesTheDevice(t *testing.T) {
 	cases := []struct {
 		proto  model.Protocol

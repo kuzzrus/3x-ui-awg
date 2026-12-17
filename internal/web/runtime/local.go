@@ -659,11 +659,8 @@ func (l *Local) withUserAPIBatch(n int, fn func(api *xray.XrayAPI, target userMu
 	return errs
 }
 
-// usersLiveOutsideXrayAPI: these protocols run under their own manager, so Xray's API holds no
-// handler for their tags and adding or removing a user through it is a no-op, never an error.
-// Every user operation, single or batched, takes this one list: a protocol missing from one of
-// them reaches the API, the caller reads its "handler not found" as a stale core and restarts it,
-// and every live connection of the other inbounds drops.
+// usersLiveOutsideXrayAPI: these protocols run under their own manager, so Xray's API has no handler for
+// their tags and a call reads as a stale core and restarts it; every user operation shares this list.
 func usersLiveOutsideXrayAPI(protocol model.Protocol) bool {
 	switch protocol {
 	case model.MTProto, model.AmneziaWG, model.Tproxy, model.NaiveProxy:

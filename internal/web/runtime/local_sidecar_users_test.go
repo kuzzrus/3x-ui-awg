@@ -7,9 +7,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
-// Xray's API holds no handler for the tag of an inbound that runs under its own manager, so a user
-// add or removal on one must be a no-op in every form of the call. The callers read an error from the
-// API as a stale core and restart it, which drops every live connection of the other inbounds.
+// Xray's API has no handler for the tag of a sidecar inbound, so a user add or removal must never reach it
+// in any form of the call: the callers read its error as a stale core and restart it.
 func TestUserOperationsOfSidecarProtocolsNeverReachTheXrayAPI(t *testing.T) {
 	for _, protocol := range []model.Protocol{model.MTProto, model.AmneziaWG, model.NaiveProxy, model.Tproxy} {
 		t.Run(string(protocol), func(t *testing.T) {
