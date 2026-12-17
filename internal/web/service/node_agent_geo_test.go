@@ -585,9 +585,9 @@ func TestAgentSyncLeavesABlocklistFileTheAgentHoldsInItsCurrentVersion(t *testin
 	}
 }
 
-// An agent from before the digests can only give a size, which is as good a guess as there is, and must not be sent
-// the same file on every tick in place of the config.
-func TestAgentSyncComparesBlocklistFilesBySizeForAnAgentWithoutDigests(t *testing.T) {
+// An agent from before the digests cannot say what it holds, so the panel goes by what it sent it, and must not send the
+// same file on every tick in place of the config.
+func TestAgentSyncSendsABlocklistFileOnceToAnAgentWithoutDigests(t *testing.T) {
 	f := newSyncAgentFixture(t)
 	f.geo = &syncGeoAgent{
 		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
@@ -618,7 +618,9 @@ func TestAgentSyncComparesBlocklistFilesBySizeForAnAgentWithoutDigests(t *testin
 	}
 }
 
-func TestAgentSyncTakesABlocklistFileOfTheSameSizeFromAnAgentWithoutDigestsAsCurrent(t *testing.T) {
+// A refreshed list can compile to the same size, and an agent that gives no digest then holds a file that the new
+// config names no category of: it would refuse every config. So a size is not trusted, and the file is sent.
+func TestAgentSyncSendsABlocklistFileOfTheSameSizeToAnAgentWithoutDigests(t *testing.T) {
 	f := newSyncAgentFixture(t)
 	f.geo = &syncGeoAgent{
 		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
@@ -627,16 +629,19 @@ func TestAgentSyncTakesABlocklistFileOfTheSameSizeFromAnAgentWithoutDigestsAsCur
 	}
 	masterGeoFiles(t, map[string][]byte{syncBlocklistFile: []byte("same length, two")})
 	templateReadsGeoFile(t, syncBlocklistFile)
+	svc := &AgentSyncService{}
 	f.markDirty()
 
-	if err := f.sync(&AgentSyncService{}, nil); err != nil {
+	if err := f.sync(svc, nil); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if got := len(f.pushed()); got != 1 {
-		t.Fatalf("%d pushes, want the config at once", got)
+	if got := len(f.pushed()); got != 0 {
+		t.Fatalf("%d pushes before the file, want none", got)
 	}
-	if _, attempts := f.geoCalls(); attempts != 0 {
-		t.Fatalf("%d uploads, want none: the size is all that such an agent can say", attempts)
+	waitForGeoSend(t, svc, f.nodeID)
+	puts := f.geoPuts()
+	if len(puts) != 1 || string(puts[0].content) != "same length, two" {
+		t.Fatalf("geo files sent = %+v, want the file of the panel once", puts)
 	}
 }
 

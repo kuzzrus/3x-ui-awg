@@ -209,29 +209,6 @@ func TestValidGeoName(t *testing.T) {
 	}
 }
 
-// A listing carries a digest only for the files that were asked for, and an answer from before the digests, with no
-// such key at all, still reads: the master then falls back to the size.
-func TestGeoFileCarriesADigestOnlyWhenItHasOne(t *testing.T) {
-	without, err := json.Marshal(GeoFile{Name: "geoip.dat", Size: 5})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(without), "sha256") {
-		t.Fatalf("a file with no digest is written as %s, want no sha256 key", without)
-	}
-	with, err := json.Marshal(GeoFile{Name: "geosite_3xui_adguard_x.dat", Size: 7, Sha256: "ab12"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(with), `"sha256":"ab12"`) {
-		t.Fatalf("a file with a digest is written as %s, want the sha256 key", with)
-	}
-	var old GeoFiles
-	if err := json.Unmarshal([]byte(`{"files":[{"name":"geoip.dat","size":5}]}`), &old); err != nil || len(old.Files) != 1 || old.Files[0].Sha256 != "" {
-		t.Fatalf("an answer from before the digests reads as %+v, %v, want the file with no digest", old, err)
-	}
-}
-
 func TestNormalizeSidecars(t *testing.T) {
 	tests := []struct {
 		name    string

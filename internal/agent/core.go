@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -301,6 +302,7 @@ func (c *Core) stopProcess() {
 func (c *Core) start(ctx context.Context, a *applied) error {
 	c.forgetTakenPorts()
 	c.localize(a.cfg)
+	dropMissingBlocklists(a.cfg, config.GetBinFolderPath())
 	p := xray.NewProcess(a.cfg)
 	if err := p.Start(); err != nil {
 		return fmt.Errorf("start xray: %w", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,8 +33,9 @@ const (
 // agentGeoSlots bounds the geo files in flight across all agents.
 var agentGeoSlots = make(chan struct{}, agentGeoConcurrency)
 
-// agentGeoFile is a geo file the master can send: its name on the agent and where it lies here.
-type agentGeoFile struct{ name, path string }
+// agentGeoFile is a geo file the master can send: its name on the agent and where it lies here, and for a
+// panel-owned blocklist file its digest, which the master remembers having sent.
+type agentGeoFile struct{ name, path, sum string }
 
 // agentGeoFilesNeeded lists the geo files a config makes the core read, from its tokens (as the panel's
 // validator parses them) and the geodata section; names that are no plain *.dat come back as rejected.
@@ -138,35 +140,49 @@ func (s *AgentSyncService) geoFilesToSend(ctx context.Context, n *model.Node, cl
 	for _, file := range held.Files {
 		have[file.Name] = file
 	}
+	sent := s.sentBlocklists(n.Id)
 	var missing []agentGeoFile
 	for _, name := range needed {
 		agentFile, onAgent := have[name]
-		if onAgent && !geodata.IsAdGuardFile(name) {
+		ownedByPanel := geodata.IsAdGuardFile(name)
+		if onAgent && !ownedByPanel {
 			continue
 		}
 		path := filepath.Join(assetDir(), name)
 		info, err := os.Stat(path)
 		usable := err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= agentproto.MaxGeoBytes
-		if onAgent && (!usable || agentHoldsCurrent(path, info, agentFile)) {
+		sum := ""
+		if usable && ownedByPanel {
+			if sum, err = cachedFileSha256(path, info); err != nil {
+				usable = false
+			}
+		}
+		if onAgent && (!usable || agentHoldsCurrent(sum, agentFile, sent[name])) {
 			continue
 		}
 		if !usable {
 			s.warnOften(n.Id, "no copy "+name, "agent %s lacks the geo file %s, which this panel has no usable copy of either", n.Name, name)
 			continue
 		}
-		missing = append(missing, agentGeoFile{name: name, path: path})
+		missing = append(missing, agentGeoFile{name: name, path: path, sum: sum})
 	}
 	return missing, nil
 }
 
-// agentHoldsCurrent says whether the agent's copy of a panel-owned file is the one at path: by digest when the
-// agent gave one, by size when it is an agent from before the digests, which cannot say more.
-func agentHoldsCurrent(path string, info os.FileInfo, agentFile agentproto.GeoFile) bool {
-	if agentFile.Sha256 == "" {
-		return agentFile.Size == info.Size()
+// agentHoldsCurrent says whether the agent's copy of a panel-owned file has digest sum: by the digest the agent gives or,
+// for an agent without digests, by that of the file the panel last sent it, which a restart of the panel forgets.
+func agentHoldsCurrent(sum string, agentFile agentproto.GeoFile, sentSum string) bool {
+	if agentFile.Sha256 != "" {
+		return strings.EqualFold(sum, agentFile.Sha256)
 	}
-	sum, err := cachedFileSha256(path, info)
-	return err == nil && strings.EqualFold(sum, agentFile.Sha256)
+	return sentSum != "" && strings.EqualFold(sum, sentSum)
+}
+
+// sentBlocklists is the digest of each blocklist file the node last took from the panel.
+func (s *AgentSyncService) sentBlocklists(nodeID int) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.stateFor(nodeID).geoSent)
 }
 
 // fileSums remembers the digest of a file for as long as its size and modification time stay as they were, since
@@ -226,10 +242,18 @@ func (s *AgentSyncService) sendGeo(n *model.Node, client *runtime.AgentClient, f
 	s.mu.Unlock()
 
 	go func() {
-		err := sendGeoFiles(n.Name, client, files)
+		taken, err := sendGeoFiles(n.Name, client, files)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		st.sendingGeo = false
+		for _, file := range taken {
+			if file.sum != "" {
+				if st.geoSent == nil {
+					st.geoSent = map[string]string{}
+				}
+				st.geoSent[file.name] = file.sum
+			}
+		}
 		if err != nil {
 			st.geoFailures++
 			st.geoRetryAt = time.Now().Add(geoRetryDelay(st.geoFailures))
@@ -242,17 +266,21 @@ func (s *AgentSyncService) sendGeo(n *model.Node, client *runtime.AgentClient, f
 	}()
 }
 
-func sendGeoFiles(nodeName string, client *runtime.AgentClient, files []agentGeoFile) error {
+// sendGeoFiles sends the files one after another and answers the ones that the agent took, which is all of
+// them unless a send failed.
+func sendGeoFiles(nodeName string, client *runtime.AgentClient, files []agentGeoFile) ([]agentGeoFile, error) {
 	agentGeoSlots <- struct{}{}
 	defer func() { <-agentGeoSlots }()
+	var taken []agentGeoFile
 	for _, file := range files {
 		logger.Infof("agent %s lacks the geo file %s, sending it", nodeName, file.name)
 		stored, err := client.PutGeo(context.Background(), file.name, file.path)
 		if err != nil {
 			logger.Warningf("send the geo file %s to agent %s: %v", file.name, nodeName, err)
-			return err
+			return taken, err
 		}
+		taken = append(taken, file)
 		logger.Infof("agent %s holds %s now (%d bytes)", nodeName, stored.Name, stored.Size)
 	}
-	return nil
+	return taken, nil
 }

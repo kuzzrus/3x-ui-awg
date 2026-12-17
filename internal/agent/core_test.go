@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -372,6 +373,50 @@ func TestBootStartsTheLastGoodConfig(t *testing.T) {
 	if got := f.starts(); got != 2 {
 		t.Fatalf("core started %d times, want the first run and the boot", got)
 	}
+}
+
+// The master replaces a list file a moment before the config that reads its new category, so a core that restarts in
+// between finds a saved config naming a category that is gone. It starts without that rule rather than not at all.
+func TestBootStartsASavedConfigWhoseBlocklistCategoryHasGone(t *testing.T) {
+	f := newFixture(t)
+	stale := writeBlocklist(t, f.binDir, "||ads.example^\n")
+	value := f.config("a").value()
+	routing := value["routing"].(map[string]any)
+	routing["rules"] = append(routing["rules"].([]any), map[string]any{"type": "field", "domain": []string{stale}, "outboundTag": "direct"})
+	body, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustApply(body)
+	f.core.Close()
+	writeBlocklist(t, f.binDir, "||tracker.example^\n") // the list refreshed under the same name
+
+	next := NewCore(f.state, f.logDir)
+	t.Cleanup(next.Close)
+	if err := next.Boot(context.Background()); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+	if snap := next.Snapshot(); snap.XrayState != agentproto.XrayStateRunning || snap.Revision != agentproto.RevisionOf(body, false) {
+		t.Fatalf("snapshot after boot = %+v, want the saved config running", snap)
+	}
+	ran, err := os.ReadFile(xray.GetConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routed struct {
+		Routing struct {
+			Rules []struct {
+				OutboundTag string `json:"outboundTag"`
+			} `json:"rules"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal(ran, &routed); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(ran), "geosite_3xui_adguard_") || len(routed.Routing.Rules) != 1 || routed.Routing.Rules[0].OutboundTag != "api" {
+		t.Fatalf("the core ran %s, want the api rule kept and the stale blocklist rule left out", ran)
+	}
+	f.wantSavedBody(body)
 }
 
 func TestBootWithNothingSavedDoesNothing(t *testing.T) {
