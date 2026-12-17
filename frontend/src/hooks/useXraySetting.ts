@@ -95,6 +95,7 @@ export interface UseXraySettingResult {
   clientReverseTags: string[];
   subscriptionOutbounds: unknown[];
   subscriptionOutboundTags: string[];
+  adGuardStats?: XrayConfigPayload['adGuardStats'];
   outboundsTraffic: OutboundTrafficRow[];
   outboundTestStates: Record<number, OutboundTestState>;
   subscriptionTestStates: Record<string, OutboundTestState>;
@@ -176,6 +177,8 @@ export function useXraySetting(): UseXraySettingResult {
   const [clientReverseTags, setClientReverseTags] = useState<string[]>([]);
   const [subscriptionOutbounds, setSubscriptionOutbounds] = useState<unknown[]>([]);
   const [subscriptionOutboundTags, setSubscriptionOutboundTags] = useState<string[]>([]);
+  // The imported blocklists' per-URL counters; the panel never writes them, they come with every read.
+  const adGuardStats = configQuery.data?.adGuardStats;
   const [outboundTestStates, setOutboundTestStates] = useState<Record<number, OutboundTestState>>(
     {},
   );
@@ -576,6 +579,7 @@ export function useXraySetting(): UseXraySettingResult {
       clientReverseTags,
       subscriptionOutbounds,
       subscriptionOutboundTags,
+      adGuardStats,
       outboundsTraffic,
       outboundTestStates,
       subscriptionTestStates,
@@ -608,6 +612,7 @@ export function useXraySetting(): UseXraySettingResult {
       clientReverseTags,
       subscriptionOutbounds,
       subscriptionOutboundTags,
+      adGuardStats,
       outboundsTraffic,
       outboundTestStates,
       subscriptionTestStates,
