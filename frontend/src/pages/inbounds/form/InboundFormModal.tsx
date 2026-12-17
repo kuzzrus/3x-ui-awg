@@ -447,10 +447,8 @@ export default function InboundFormModal({
   // Curve25519 keypair member -- generatePresharedKey (32 unclamped random
   // bytes) is the correct primitive, matching how a WireGuard PSK is
   // generated, not generateKeypair/generatePrivateKey's X25519 clamping.
-  // Deliberately its own action, separate from regenInboundAwgObfuscation:
-  // turning on header protection is a compatibility-breaking decision an
-  // admin should make explicitly, not something a bulk obfuscation reroll
-  // silently does.
+  // Its own action: header protection breaks older clients, so only this button or the 3.1 preset
+  // turns it on, never a reroll within 1.0 or 2.0.
   const regenInboundAwgHeaderProtectionKey = () => {
     setV(
       'settings.server.headerProtectionKey',
@@ -630,61 +628,6 @@ export default function InboundFormModal({
       }
     } finally {
       setQuicCapturing(false);
-    }
-  };
-
-  // Randomizes the AmneziaWG 2.0 obfuscation set client-side, mirroring the
-  // Go backend's amneziawg.GenerateObfuscation20 "default" preset
-  // (internal/amneziawg/params.go) closely enough for a form suggestion —
-  // exact parity isn't required since the user can still edit any field
-  // afterward, and a fresh, non-crypto-grade random value here is no weaker
-  // than what the backend would have generated on first save.
-  const regenInboundAwgObfuscation = () => {
-    const randInt = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
-
-    const jc = randInt(3, 6);
-    const jmin = randInt(40, 89);
-    const jmax = jmin + randInt(50, 250);
-
-    const s1 = randInt(15, 150);
-    let s2 = randInt(15, 150);
-    while (s1 + 56 === s2) {
-      s2 = randInt(15, 150);
-    }
-    const s3 = randInt(8, 55);
-    const s4 = randInt(4, 27);
-
-    // Four distinct single values for H1-H4, matching the Go backend's
-    // generateHValues: a range's width only ever traded off against itself
-    // (wider buys more amneziawg-go transport/handshake misclassification
-    // risk under RandomTrailers, narrower buys nothing back, since an
-    // H-range's boundaries never appear on the wire), so a single value
-    // removes the collision risk entirely instead of just shrinking it.
-    // Splitting into four bands keeps the four values distinct without
-    // retries (low bound >= 5 since 1-4 are reserved for vanilla WireGuard
-    // message types).
-    const hMax = 2147483647;
-    const lo = 5;
-    const bandSize = Math.floor((hMax - lo + 1) / 4);
-    const hValues = Array.from({ length: 4 }, (_, i) => {
-      const bandLo = lo + i * bandSize;
-      const bandHi = bandLo + bandSize - 1;
-      return `${randInt(bandLo, bandHi)}`;
-    });
-
-    setV('settings.server.jc', jc);
-    setV('settings.server.jmin', jmin);
-    setV('settings.server.jmax', jmax);
-    setV('settings.server.s1', s1);
-    setV('settings.server.s2', s2);
-    setV('settings.server.s3', s3);
-    setV('settings.server.s4', s4);
-    setV('settings.server.h1', hValues[0]);
-    setV('settings.server.h2', hValues[1]);
-    setV('settings.server.h3', hValues[2]);
-    setV('settings.server.h4', hValues[3]);
-    for (const slot of CPS_SLOTS) {
-      setV(`settings.server.${slot}`, `<r ${randInt(32, 256)}>`);
     }
   };
 
@@ -1211,7 +1154,6 @@ export default function InboundFormModal({
           awgPubKey={awgPubKey}
           inboundId={mode === 'edit' && dbInbound ? dbInbound.id : null}
           regenInboundAwg={regenInboundAwg}
-          regenInboundAwgObfuscation={regenInboundAwgObfuscation}
           regenInboundAwgHeaderProtectionKey={regenInboundAwgHeaderProtectionKey}
           regenInboundAwgContentPaddingAddition={regenInboundAwgContentPaddingAddition}
           onAwgVersionChange={onAwgVersionChange}
@@ -1226,6 +1168,7 @@ export default function InboundFormModal({
           quicCapturing={quicCapturing}
           onQuicCapture={onQuicCapture}
           onQuicCaptureAll={onQuicCaptureAll}
+          editing={mode === 'edit'}
         />
       )}
 
