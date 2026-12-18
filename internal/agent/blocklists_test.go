@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -125,5 +126,72 @@ func TestWithoutMissingBlocklistsDropsARuleWholeWhenNoDomainIsLeft(t *testing.T)
 	run, _ := withoutMissingBlocklists(cfg, t.TempDir())
 	if got := domainsOfRules(t, run); len(got) != 1 {
 		t.Fatalf("rules to run = %v, want the tcp rule gone with its domain, not kept to match every tcp connection", got)
+	}
+}
+
+// reservedName is the name of a panel-owned list file, told apart by its first hex digit.
+func reservedName(digit string) string {
+	return "geosite_3xui_adguard_" + strings.Repeat(digit, 32) + ".dat"
+}
+
+// touch writes a file and dates its last write age ago.
+func touch(t *testing.T, dir, name string, age time.Duration) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-age)
+	if err := os.Chtimes(path, then, then); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStaleBlocklistsNamesTheOldFilesThatNoConfigReads(t *testing.T) {
+	dir := t.TempDir()
+	long := 3 * blocklistGrace
+	touch(t, dir, reservedName("a"), long) // read by the running config, in upper case
+	touch(t, dir, reservedName("b"), long) // read by the saved config only
+	touch(t, dir, reservedName("c"), long) // read by nobody: stale
+	touch(t, dir, reservedName("d"), time.Minute)
+	touch(t, dir, strings.ToUpper(reservedName("e")), long) // read in lower case by the config
+	touch(t, dir, "geoip.dat", long)
+	touch(t, dir, "geosite_custom.dat", long)
+	touch(t, dir, reservedName("a")+".stats", long)
+
+	// The case of a name is the file system's business, not a reason to remove a file that a config reads.
+	running := `{"routing":{"rules":[{"domain":["ext:` + strings.ToUpper(reservedName("a")) + `:block-1"]},{"domain":["ext:` + reservedName("e") + `:block-2"]}]}}`
+	saved := `{"routing":{"rules":[{"domain":["ext:` + reservedName("b") + `:block-3"]}]}}`
+	got := staleBlocklists(dir, time.Now().Add(-blocklistGrace), []byte(running), []byte(saved))
+	if !slices.Equal(got, []string{reservedName("c")}) {
+		t.Fatalf("stale files = %v, want %s alone: read by a config, written within the grace, or not reserved all stay",
+			got, reservedName("c"))
+	}
+}
+
+// A directory or a link under a reserved name is not the agent's to remove, however old it counts: the cutoff here is
+// in the future, so that every entry is old.
+func TestStaleBlocklistsLeavesWhatIsNotARegularFile(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, reservedName("a"), time.Minute)
+	if err := os.Mkdir(filepath.Join(dir, reservedName("f")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "shared.dat")
+	if err := os.WriteFile(elsewhere, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(dir, reservedName("9"))); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	got := staleBlocklists(dir, time.Now().Add(time.Hour))
+	if !slices.Equal(got, []string{reservedName("a")}) {
+		t.Fatalf("stale files = %v, want the regular file %s alone", got, reservedName("a"))
+	}
+}
+
+func TestStaleBlocklistsOfAFolderThatIsNotThereIsNothing(t *testing.T) {
+	if got := staleBlocklists(filepath.Join(t.TempDir(), "gone"), time.Now()); got != nil {
+		t.Fatalf("stale files of a missing folder = %v, want none", got)
 	}
 }

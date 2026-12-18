@@ -145,6 +145,7 @@ func (c *Core) Boot(ctx context.Context) error {
 		c.setError(err.Error())
 		return err
 	}
+	c.pruneBlocklists()
 	return nil
 }
 
@@ -167,6 +168,7 @@ func (c *Core) Apply(ctx context.Context, body []byte, restartOnUserRemoval bool
 		return agentproto.ConfigResponse{}, err
 	}
 	c.setError("")
+	c.pruneBlocklists()
 	return agentproto.ConfigResponse{Revision: revision, Applied: mode, XrayState: c.Snapshot().XrayState}, nil
 }
 

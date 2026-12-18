@@ -306,6 +306,9 @@ The blocklists apply to the panel's own Xray core and to every
 with the node's configuration and sends a file again whenever its list changes.
 An agent without a `blocked` outbound (a `nodeTags` filter can leave it off)
 blocks the matches through the blackhole that stands in for a missing outbound.
+An agent removes the file of a list that none of its configurations reads any
+more, when it next applies a configuration or starts, once an hour has passed
+since the file was last written.
 
 The panel reserves `geosite_3xui_adguard_<32hex>.dat` files for these lists.
 You can't select them manually. If a manual rule already references one, the
