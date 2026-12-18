@@ -683,3 +683,21 @@ func TestMTUIsBoundedWhereItIsSavedAndWhereItIsRead(t *testing.T) {
 		t.Fatalf("EffectiveMTU(2^31) = %d, want a stored oversized value capped at %d", got, MaxMTU)
 	}
 }
+
+func TestCanonicalizeUintRange(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"110 - 140", "110-140"},
+		{"  120  ", "120"},
+		{"   ", ""},
+		{"", ""},
+		{"110-140", "110-140"},
+		// parseUintRange's TrimSpace accepts any Unicode space, so the device must not see one.
+		{"110\u00a0-\u00a0140", "110-140"},
+		{"\t120 ", "120"},
+	}
+	for _, c := range cases {
+		if got := CanonicalizeUintRange(c.in); got != c.want {
+			t.Errorf("CanonicalizeUintRange(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

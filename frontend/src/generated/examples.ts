@@ -38,6 +38,8 @@ export const EXAMPLES: Record<string, unknown> = {
     "pull": null
   },
   "AllSetting": {
+    "clientTrafficAlertMB": 0,
+    "clientTrafficAlertMinutes": 0,
     "datepicker": "",
     "discordAdminIds": "",
     "discordBotBackup": false,
@@ -159,6 +161,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "subHappTunType": "",
     "subHideSettings": false,
     "subHostSortMode": "inbound-first",
+    "subHwidManualImportOnPage": false,
     "subHwidRejectWithConfig": false,
     "subIncyAnnounceUrl": "",
     "subIncyAppAutoDetect": false,
@@ -256,6 +259,8 @@ export const EXAMPLES: Record<string, unknown> = {
     "wechatWebhookURL": ""
   },
   "AllSettingView": {
+    "clientTrafficAlertMB": 0,
+    "clientTrafficAlertMinutes": 0,
     "datepicker": "",
     "discordAdminIds": "",
     "discordBotBackup": false,
@@ -387,6 +392,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "subHappTunType": "",
     "subHideSettings": false,
     "subHostSortMode": "inbound-first",
+    "subHwidManualImportOnPage": false,
     "subHwidRejectWithConfig": false,
     "subIncyAnnounceUrl": "",
     "subIncyAppAutoDetect": false,
@@ -1422,6 +1428,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "ssMethod": "",
     "tag": "in-443-tcp",
     "tlsFlowCapable": true,
+    "tlsServerName": "",
     "tuicServer": null,
     "wgClientAllowedIPs": "",
     "wgDns": "",
@@ -1507,6 +1514,15 @@ export const EXAMPLES: Record<string, unknown> = {
     "client": "mlkem768-client",
     "seed": "mlkem768-seed"
   },
+  "MasterRouting": {
+    "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "masterGuid": "6f0c2f0e-8a52-4b0e-9d5e-3f1c2a7b9e10",
+    "rules": "[{\"type\":\"field\",\"domain\":[\"geosite:category-ads-all\"],\"outboundTag\":\"blocked\"}]",
+    "updatedAt": 1700000000000
+  },
+  "MasterRoutingAck": {
+    "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
   "Msg": {
     "msg": "",
     "obj": null,
@@ -1590,7 +1606,10 @@ export const EXAMPLES: Record<string, unknown> = {
     "port": 2053,
     "pull": false,
     "remark": "",
+    "routingError": "",
+    "routingHash": "",
     "scheme": "https",
+    "sharedRouting": false,
     "sidecarStates": [
       {
         "message": "Bootstrapped 100% (done): Done",
@@ -1900,7 +1919,10 @@ export const EXAMPLES: Record<string, unknown> = {
     "port": 2053,
     "pull": false,
     "remark": "Primary edge",
+    "routingError": "",
+    "routingHash": "",
     "scheme": "https",
+    "sharedRouting": false,
     "sidecarStates": [
       {
         "message": "Bootstrapped 100% (done): Done",
@@ -1926,6 +1948,26 @@ export const EXAMPLES: Record<string, unknown> = {
     "xrayError": "",
     "xrayState": "running",
     "xrayVersion": "25.10.31"
+  },
+  "OpenVPNFinding": {
+    "capability": "",
+    "code": "",
+    "directive": "",
+    "line": 0
+  },
+  "OpenVPNPreflightReport": {
+    "entries": [
+      {
+        "capability": "",
+        "code": "",
+        "directive": "",
+        "line": 0
+      }
+    ],
+    "inspected": false,
+    "terminal": null,
+    "truncated": false,
+    "validated": false
   },
   "OutboundTraffics": {
     "down": 0,
@@ -2108,6 +2150,23 @@ export const EXAMPLES: Record<string, unknown> = {
     "id": 0,
     "key": "",
     "value": ""
+  },
+  "SharedRouting": {
+    "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "nodeIds": [
+      1,
+      2
+    ],
+    "rules": [
+      {
+        "comment": "Block ads",
+        "domain": [
+          "geosite:category-ads-all"
+        ],
+        "outboundTag": "blocked",
+        "type": "field"
+      }
+    ]
   },
   "Status": {
     "amneziawg": null,

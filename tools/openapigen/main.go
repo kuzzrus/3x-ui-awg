@@ -30,6 +30,7 @@ func run(root, outDir string) error {
 				"OutboundTraffics",
 				"InboundClientIps",
 				"ApiToken",
+				"MasterRouting",
 				"HistoryOfSeeders",
 				"Setting",
 				"Node",
@@ -175,6 +176,8 @@ func run(root, outDir string) error {
 				"NodeOverview",
 				"NodeMasterView",
 				"NodeFleetCounts",
+				"SharedRouting",
+				"MasterRoutingAck",
 				"ProbeResultUI",
 				"RealityScanResult",
 				"QuicCaptureResult",
@@ -200,6 +203,10 @@ func run(root, outDir string) error {
 		{
 			Path:        resolveRel(root, "internal/web/controller"),
 			StructAllow: setOf("TgBotCapabilities", "AttachJobStatus", "DetachJobStatus"),
+		},
+		{
+			Path:        resolveRel(root, "internal/openvpn"),
+			StructAllow: setOf("OpenVPNFinding", "OpenVPNPreflightReport"),
 		},
 		{
 			Path:        resolveRel(root, "internal/amneziawg"),

@@ -19,10 +19,13 @@ import {
 
 import { useTheme } from '@/hooks/useTheme';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useUnsavedChangesGuard, type NavigationPredicate } from '@/hooks/useUnsavedChangesGuard';
 import { useXraySetting } from '@/hooks/useXraySetting';
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
+import { XRAY_ROUTE_PATHS } from '@/routes/panelRoutes';
 import AppSidebar from '@/layouts/AppSidebar';
 import { JsonEditor } from '@/components/form';
+import { parseJsonObject } from '@/lib/xray/json-error';
 import { setMessageInstance } from '@/utils/messageBus';
 
 import { BasicsTab } from './basics';
@@ -100,6 +103,19 @@ export default function XrayPage() {
   const [advSettings, setAdvSettings] = useState<AdvKey>('xraySetting');
   const location = useLocation();
   const navigate = useNavigate();
+  const shouldBlockNavigation = useCallback<NavigationPredicate>(
+    ({ currentLocation, nextLocation }) =>
+      currentLocation.pathname !== nextLocation.pathname &&
+      !(
+        XRAY_ROUTE_PATHS.has(currentLocation.pathname) &&
+        XRAY_ROUTE_PATHS.has(nextLocation.pathname)
+      ),
+    [],
+  );
+  const { modalHolder: unsavedModalHolder, confirmLeave } = useUnsavedChangesGuard({
+    dirty: !saveDisabled,
+    shouldBlock: shouldBlockNavigation,
+  });
   const pathSection =
     location.pathname === '/outbound'
       ? 'outbound'
@@ -206,10 +222,9 @@ export default function XrayPage() {
   }
 
   function onSaveAll() {
-    try {
-      JSON.parse(xraySetting);
-    } catch (e) {
-      messageApi.error(`Advanced JSON: ${(e as Error).message}`);
+    const parsed = parseJsonObject(xraySetting, 'Advanced JSON');
+    if (!parsed.ok) {
+      messageApi.error(parsed.error);
       navigate('/xray#advanced');
       return;
     }
@@ -260,6 +275,8 @@ export default function XrayPage() {
             inboundTags={inboundTags}
             subscriptionOutbounds={subscriptionOutbounds}
             subscriptionOutboundTags={subscriptionOutboundTags}
+            openvpnEnabled={xs.openvpnEnabled}
+            openvpnStatuses={xs.openvpnStatuses}
             isMobile={isMobile}
             onResetTraffic={resetOutboundsTraffic}
             onTest={onTestOutbound}
@@ -335,8 +352,9 @@ export default function XrayPage() {
   return (
     <ConfigProvider theme={antdThemeConfig}>
       {messageContextHolder}
+      {unsavedModalHolder}
       <Layout className={pageClass}>
-        <AppSidebar />
+        <AppSidebar confirmLeave={confirmLeave} />
 
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">

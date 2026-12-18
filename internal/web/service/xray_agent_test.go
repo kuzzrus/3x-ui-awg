@@ -282,3 +282,81 @@ func TestGetAgentConfigMakesASubscribedAmneziaWGOutboundInert(t *testing.T) {
 	}
 	t.Fatalf("outbound %q missing from the agent config", tag)
 }
+
+// The panel runs an openvpn outbound in its own process behind a bridge, and the core of an agent does not know the
+// protocol at all, so the config it is sent keeps the tag as a blackhole instead of a line its core would refuse.
+func TestGetAgentConfigMakesAnOpenVPNOutboundInert(t *testing.T) {
+	setupSettingTestDB(t)
+	node := seedAgentRow(t, "agent")
+	settings := &SettingService{}
+	template, err := settings.GetXrayConfigTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(template), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	parsed["outbounds"] = append(parsed["outbounds"].([]any),
+		map[string]any{"protocol": "OpenVPN", "tag": "ovpn-hop", "settings": map[string]any{"profile": "client\ndev tun\n"}})
+	raw, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.saveSetting("xrayTemplateConfig", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &XrayService{}
+	agent, err := svc.GetAgentConfig(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outbounds []struct{ Protocol, Tag string }
+	if err := json.Unmarshal(agent.OutboundConfigs, &outbounds); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, out := range outbounds {
+		if out.Tag == "ovpn-hop" {
+			got = out.Protocol
+		}
+	}
+	if got != "blackhole" {
+		t.Fatalf("the agent's outbound is %q, want a blackhole that keeps the tag", got)
+	}
+	body, err := svc.RenderAgentConfig(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), "openvpn") || strings.Contains(string(body), "dev tun") {
+		t.Fatal("the agent's render carries the openvpn outbound or its profile")
+	}
+}
+
+// The shared rules that a master sent to this panel are for its own core. An agent node that this panel serves is
+// not one of that master's nodes: it takes its routing from the template alone, whatever the master asked of the panel.
+func TestGetAgentConfigLeavesOutTheRulesAMasterSentToThisPanel(t *testing.T) {
+	setupSettingTestDB(t)
+	node := seedAgentRow(t, "agent")
+	const sent = `[{"type":"field","domain":["geosite:category-ads-all"],"outboundTag":"blocked"}]`
+	if err := database.GetDB().Create(&model.MasterRouting{MasterGuid: "upper-master", Rules: sent, Hash: "h"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &XrayService{}
+	own, err := svc.GetXrayConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(own.RouterConfig), "geosite:category-ads-all") {
+		t.Fatalf("setup: the panel's own core lost the master's rule: %s", own.RouterConfig)
+	}
+	agent, err := svc.GetAgentConfig(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(agent.RouterConfig), "geosite:category-ads-all") {
+		t.Fatalf("the agent got a rule that a master sent to the panel: %s", agent.RouterConfig)
+	}
+}

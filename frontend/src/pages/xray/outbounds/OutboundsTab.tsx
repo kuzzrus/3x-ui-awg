@@ -42,13 +42,15 @@ import {
 } from '@ant-design/icons';
 
 import { isOutboundProtocol } from '@/schemas/primitives';
-import { HttpUtil } from '@/utils';
+import { useDatepicker } from '@/hooks/useDatepicker';
+import { HttpUtil, IntlUtil } from '@/utils';
 import { onNumber } from '@/utils/onNumber';
 import PromptModal from '@/components/feedback/PromptModal';
 import TextModal from '@/components/feedback/TextModal';
 
 import OutboundFormModal from './OutboundFormModal';
 import PsiphonNewRegionsBanner from '../overrides/PsiphonNewRegionsBanner';
+import type { OpenVPNStatus } from '@/schemas/xray';
 import { propagateOutboundTagRename } from '../basics/helpers';
 import {
   planOutboundDeletion,
@@ -164,6 +166,8 @@ interface OutboundsTabProps {
   inboundTags: string[];
   subscriptionOutbounds?: unknown[];
   subscriptionOutboundTags?: string[];
+  openvpnEnabled?: boolean;
+  openvpnStatuses?: Record<string, OpenVPNStatus>;
   isMobile: boolean;
   onResetTraffic: (tag: string) => void;
   onTest: (index: number, mode: string) => void;
@@ -188,6 +192,8 @@ export default function OutboundsTab({
   inboundTags: _inboundTags,
   subscriptionOutbounds,
   subscriptionOutboundTags,
+  openvpnEnabled,
+  openvpnStatuses,
   isMobile,
   onResetTraffic,
   onTest,
@@ -203,11 +209,13 @@ export default function OutboundsTab({
 }: OutboundsTabProps) {
   const { t } = useTranslation();
   const uid = useId();
+  const { datepicker } = useDatepicker();
   const [modal, modalContextHolder] = Modal.useModal();
   const [messageApi, messageContextHolder] = message.useMessage();
   const [testMode, setTestMode] = useState<OutboundTestMode>('tcp');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingOutbound, setEditingOutbound] = useState<Record<string, unknown> | null>(null);
+  const [initialProtocol, setInitialProtocol] = useState<'openvpn'>();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [existingTags, setExistingTags] = useState<string[]>([]);
 
@@ -255,12 +263,21 @@ export default function OutboundsTab({
   const rows = useMemo(
     () =>
       outbounds
-        .map((outbound, key) => ({ ...(outbound as Partial<OutboundRow>), key }))
+        .map((outbound, key) => {
+          const row = { ...outbound, key };
+          if (row.protocol?.toLowerCase() === 'openvpn') {
+            row.openvpnStatus =
+              !openvpnEnabled || row.settings?.disabled === true
+                ? { state: 'disabled' }
+                : ((row.tag ? openvpnStatuses?.[row.tag] : undefined) ?? { state: 'notApplied' });
+          }
+          return row;
+        })
         .filter((row) => {
           const tag = outboundTagValue(row);
           return tag === null || !isBalancerLoopbackTag(tag);
         }),
-    [outbounds],
+    [outbounds, openvpnEnabled, openvpnStatuses],
   );
   const rowsRef = useRef<OutboundRow[]>([]);
   rowsRef.current = rows;
@@ -328,7 +345,8 @@ export default function OutboundsTab({
     [setTemplateSettings, templateSettings],
   );
 
-  function openAdd() {
+  function openAdd(protocol?: 'openvpn') {
+    setInitialProtocol(protocol);
     setEditingOutbound(null);
     setEditingIndex(null);
     setExistingTags(
@@ -698,6 +716,20 @@ export default function OutboundsTab({
     }
   }
 
+  const reconnectOpenVPN = useCallback(
+    (tag: string) => {
+      modal.confirm({
+        title: t('pages.xray.openvpnReconnect'),
+        content: tag,
+        onOk: async () => {
+          const result = await HttpUtil.post('/panel/api/xray/reconnectOpenVPN', { tag });
+          if (result?.success) onRefreshXrayData?.();
+        },
+      });
+    },
+    [modal, onRefreshXrayData, t],
+  );
+
   const columns = useOutboundColumns({
     testMode,
     rows,
@@ -710,6 +742,7 @@ export default function OutboundsTab({
     confirmDelete,
     onResetTraffic,
     onTest,
+    reconnectOpenVPN,
   });
 
   return (
@@ -721,7 +754,7 @@ export default function OutboundsTab({
         <Row gutter={[12, 12]} align="middle" justify="space-between">
           <Col xs={24} sm={12}>
             <Space size="small" wrap>
-              <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={openAdd}>
+              <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => openAdd()}>
                 {!isMobile && t('pages.xray.Outbounds')}
               </Button>
               <Button icon={<CloudOutlined aria-hidden />} onClick={openSubManager}>
@@ -752,6 +785,13 @@ export default function OutboundsTab({
                       icon: <ApiOutlined aria-hidden />,
                       label: 'NordVPN',
                       onClick: onShowNord,
+                    },
+                    {
+                      key: 'openvpn',
+                      icon: <ApiOutlined aria-hidden />,
+                      label: t('pages.xray.openvpnImport.menu'),
+                      disabled: !openvpnEnabled,
+                      onClick: () => openAdd('openvpn'),
                     },
                     {
                       key: 'pia',
@@ -873,6 +913,7 @@ export default function OutboundsTab({
             onResetTraffic={onResetTraffic}
             confirmDelete={confirmDelete}
             onTest={onTest}
+            reconnectOpenVPN={reconnectOpenVPN}
           />
         ) : (
           <Table
@@ -940,6 +981,8 @@ export default function OutboundsTab({
           dialerProxyTags={dialerProxyTags}
           onClose={() => setModalOpen(false)}
           onConfirm={onConfirm}
+          initialProtocol={initialProtocol}
+          openvpnEnabled={openvpnEnabled}
         />
         <PromptModal
           open={importOpen}
@@ -1245,7 +1288,9 @@ export default function OutboundsTab({
                     dataIndex: 'lastUpdated',
                     key: 'lastUpdated',
                     render: (v: number) =>
-                      v ? new Date(v * 1000).toLocaleString() : t('pages.xray.outboundSub.never'),
+                      v
+                        ? IntlUtil.formatDate(v * 1000, datepicker)
+                        : t('pages.xray.outboundSub.never'),
                   },
                   {
                     title: t('pages.xray.outboundSub.colEnabled'),

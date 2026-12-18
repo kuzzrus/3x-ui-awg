@@ -108,6 +108,7 @@ func allModels() []any {
 		&model.InboundMoveParticipant{},
 		&model.InboundMoveParticipantAction{},
 		&model.InboundMovePeer{},
+		&model.MasterRouting{},
 	}
 }
 
@@ -3642,6 +3643,7 @@ func openDB(dbPath string, initialize bool, lease *MaintenanceLease, finish func
 				SlowThreshold:             time.Second,
 				LogLevel:                  logger.Info,
 				IgnoreRecordNotFoundError: true,
+				ParameterizedQueries:      true,
 				Colorful:                  true,
 			},
 		)

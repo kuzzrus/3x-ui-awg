@@ -49,6 +49,8 @@ export interface AgentRepairRequest {
 }
 
 export interface AllSetting {
+  clientTrafficAlertMB: number;
+  clientTrafficAlertMinutes: number;
   datepicker: string;
   discordAdminIds: string;
   discordBotBackup: boolean;
@@ -170,6 +172,7 @@ export interface AllSetting {
   subHappTunType: string;
   subHideSettings: boolean;
   subHostSortMode: string;
+  subHwidManualImportOnPage: boolean;
   subHwidRejectWithConfig: boolean;
   subIncyAnnounceUrl: string;
   subIncyAppAutoDetect: boolean;
@@ -268,6 +271,8 @@ export interface AllSetting {
 }
 
 export interface AllSettingView {
+  clientTrafficAlertMB: number;
+  clientTrafficAlertMinutes: number;
   datepicker: string;
   discordAdminIds: string;
   discordBotBackup: boolean;
@@ -399,6 +404,7 @@ export interface AllSettingView {
   subHappTunType: string;
   subHideSettings: boolean;
   subHostSortMode: string;
+  subHwidManualImportOnPage: boolean;
   subHwidRejectWithConfig: boolean;
   subIncyAnnounceUrl: string;
   subIncyAppAutoDetect: boolean;
@@ -1205,6 +1211,7 @@ export interface InboundOption {
   ssMethod: string;
   tag: string;
   tlsFlowCapable: boolean;
+  tlsServerName?: string;
   tuicServer?: TuicServerSettings | null;
   wgClientAllowedIPs?: string;
   wgDns?: string;
@@ -1293,6 +1300,17 @@ export interface MLKEM768Response {
   seed: string;
 }
 
+export interface MasterRouting {
+  hash: string;
+  masterGuid: string;
+  rules: string;
+  updatedAt: number;
+}
+
+export interface MasterRoutingAck {
+  hash: string;
+}
+
 export interface Msg {
   msg: string;
   obj: unknown;
@@ -1358,7 +1376,10 @@ export interface Node {
   port: number;
   pull: boolean;
   remark: string;
+  routingError: string;
+  routingHash: string;
   scheme: string;
+  sharedRouting: boolean;
   sidecarStates: NodeSidecar[];
   sidecars: string[];
   status: string;
@@ -1583,7 +1604,10 @@ export interface NodeView {
   port: number;
   pull: boolean;
   remark: string;
+  routingError: string;
+  routingHash: string;
   scheme: string;
+  sharedRouting: boolean;
   sidecarStates: NodeSidecar[];
   sidecars: string[];
   status: string;
@@ -1597,6 +1621,21 @@ export interface NodeView {
   xrayError: string;
   xrayState: string;
   xrayVersion: string;
+}
+
+export interface OpenVPNFinding {
+  capability: string;
+  code?: string;
+  directive?: string;
+  line: number;
+}
+
+export interface OpenVPNPreflightReport {
+  entries: OpenVPNFinding[];
+  inspected: boolean;
+  terminal?: OpenVPNFinding | null;
+  truncated: boolean;
+  validated: boolean;
 }
 
 export interface OutboundTraffics {
@@ -1772,6 +1811,12 @@ export interface Setting {
   id: number;
   key: string;
   value: string;
+}
+
+export interface SharedRouting {
+  hash: string;
+  nodeIds: number[];
+  rules: unknown;
 }
 
 export interface Status {
