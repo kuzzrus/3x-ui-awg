@@ -19,13 +19,18 @@ var adGuardTokenPattern = regexp.MustCompile(`(?i)ext:geosite_3xui_adguard_[0-9a
 // token of the blocklist as a core reads it.
 func importedAdGuardTemplate(t *testing.T, outbounds string) string {
 	t.Helper()
+	return importedAdGuardTemplateRouting(t, outbounds, `{"domainStrategy":"AsIs","rules":[{"outboundTag":"direct","network":"tcp"}]}`)
+}
+
+// importedAdGuardTemplateRouting is importedAdGuardTemplate for a template with the given routing section.
+func importedAdGuardTemplateRouting(t *testing.T, outbounds, routing string) string {
+	t.Helper()
 	setupSettingTestDB(t)
 	source := adGuardServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "||ads.example^")
 	})
-	const template = `{"adGuardLists":[%q],"outbounds":%s,` +
-		`"routing":{"domainStrategy":"AsIs","rules":[{"outboundTag":"direct","network":"tcp"}]}}`
-	if err := (&XraySettingService{}).SaveXraySetting(fmt.Sprintf(template, source+"/list", outbounds)); err != nil {
+	const template = `{"adGuardLists":[%q],"outbounds":%s,"routing":%s}`
+	if err := (&XraySettingService{}).SaveXraySetting(fmt.Sprintf(template, source+"/list", outbounds, routing)); err != nil {
 		t.Fatal(err)
 	}
 	panelCfg, err := (&XrayService{}).GetXrayConfig()
@@ -63,6 +68,24 @@ func TestAdGuardRuleReachesThePanelsCoreAndEveryAgentConfig(t *testing.T) {
 		if names, _ := agentGeoFilesNeeded(body); !slices.Contains(names, file) {
 			t.Fatalf("%s: the files its config needs are %q, want %s among them, so that the panel sends it", name, names, file)
 		}
+	}
+}
+
+// A template whose routing holds no rule is no reason to leave the lists out of a config, the panel's own or an agent's.
+func TestAdGuardRuleReachesAConfigWhoseTemplateHasNoRoutingRules(t *testing.T) {
+	const outbounds = `[{"tag":"direct","protocol":"freedom"},{"tag":"blocked","protocol":"blackhole"}]`
+	for _, routing := range []string{`{"domainStrategy":"AsIs","rules":[]}`, `{"domainStrategy":"AsIs"}`, `null`} {
+		t.Run(routing, func(t *testing.T) {
+			// The helper has the panel's own core read the rule back, and fails when it does not.
+			token := importedAdGuardTemplateRouting(t, outbounds, routing)
+			agentCfg, _, _, err := (&XrayService{}).newConfigFromTemplate(database.GetDB(), configScope{agent: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := adGuardTokenPattern.FindString(string(agentCfg.RouterConfig)); got != token {
+				t.Fatalf("an agent config reads %q, want %q: %s", got, token, agentCfg.RouterConfig)
+			}
+		})
 	}
 }
 

@@ -1874,18 +1874,24 @@ type configScope struct {
 }
 
 // runtimeRouting drops disabled rules and those `nodeTags` keeps out of this scope, strips the panel-only keys
-// and inserts the blocklists after the API rule, in the generated config only.
+// and inserts the blocklists after the API rule, in the generated config only; a template with no rules gets them too.
 func runtimeRouting(routerCfg json_util.RawMessage, scope configScope, blocklists []string) json_util.RawMessage {
-	if len(routerCfg) == 0 {
-		return routerCfg
-	}
 	var parsed map[string]any
-	if err := json.Unmarshal(routerCfg, &parsed); err != nil {
-		return routerCfg
+	if len(routerCfg) > 0 {
+		if err := json.Unmarshal(routerCfg, &parsed); err != nil {
+			return routerCfg
+		}
 	}
-	rules, ok := parsed["rules"].([]any)
-	if !ok || len(rules) == 0 {
-		return routerCfg
+	if parsed == nil {
+		parsed = map[string]any{}
+	}
+	var rules []any
+	if raw := parsed["rules"]; raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return routerCfg
+		}
+		rules = list
 	}
 
 	var activeRules []any
