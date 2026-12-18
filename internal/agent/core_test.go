@@ -4,9 +4,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -371,6 +373,136 @@ func TestBootStartsTheLastGoodConfig(t *testing.T) {
 	}
 	if got := f.starts(); got != 2 {
 		t.Fatalf("core started %d times, want the first run and the boot", got)
+	}
+}
+
+// applyWithBlocklist applies a config that routes to a blocklist file while that file holds the category it names.
+func (f *fixture) applyWithBlocklist(list string) []byte {
+	f.t.Helper()
+	token := writeBlocklist(f.t, f.binDir, list)
+	value := f.config("a").value()
+	routing := value["routing"].(map[string]any)
+	routing["rules"] = append(routing["rules"].([]any), map[string]any{"type": "field", "domain": []string{token}, "outboundTag": "direct"})
+	body, err := json.Marshal(value)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.mustApply(body)
+	return body
+}
+
+// ranRules is the outbound tag of each routing rule the core was last started with.
+func (f *fixture) ranRules() []string {
+	f.t.Helper()
+	ran, err := os.ReadFile(xray.GetConfigPath())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var routed struct {
+		Routing struct {
+			Rules []struct {
+				OutboundTag string `json:"outboundTag"`
+			} `json:"rules"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal(ran, &routed); err != nil {
+		f.t.Fatal(err)
+	}
+	var tags []string
+	for _, rule := range routed.Routing.Rules {
+		tags = append(tags, rule.OutboundTag)
+	}
+	return tags
+}
+
+// The master replaces a list file a moment before the config that reads its new category, so a core that restarts in
+// between finds a saved config naming a category that is gone. It starts without that rule rather than not at all,
+// and says so in its revision, which is how the master sees that the node is not at the config it wants.
+func TestBootStartsASavedConfigWhoseBlocklistCategoryHasGone(t *testing.T) {
+	f := newFixture(t)
+	body := f.applyWithBlocklist("||ads.example^\n")
+	f.core.Close()
+	writeBlocklist(t, f.binDir, "||tracker.example^\n") // the list refreshed under the same name
+
+	next := NewCore(f.state, f.logDir)
+	t.Cleanup(next.Close)
+	if err := next.Boot(context.Background()); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+	want := agentproto.RevisionOf(body, false) + withoutBlocklistsRevision
+	if snap := next.Snapshot(); snap.XrayState != agentproto.XrayStateRunning || snap.Revision != want {
+		t.Fatalf("snapshot after boot = %+v, want the core running and the revision %q", snap, want)
+	}
+	// The fake core has no statistics to read, so Stats answers its error with the revision already set.
+	if stats, _ := next.Stats(); stats.ConfigRevision != want {
+		t.Fatalf("stats after boot name the revision %q, want %q", stats.ConfigRevision, want)
+	}
+	if got := f.ranRules(); !slices.Equal(got, []string{"api"}) {
+		t.Fatalf("the core ran the rules %v, want the api rule alone: the stale blocklist rule left out", got)
+	}
+	f.wantSavedBody(body)
+}
+
+// What a core leaves out is for that start alone: the saved config stays whole, so a later start that finds the file
+// again runs the rule, with no push from the master.
+func TestACoreThatStartedWithoutABlocklistStartsWithItOnceTheFileIsBack(t *testing.T) {
+	f := newFixture(t)
+	body := f.applyWithBlocklist("||ads.example^\n")
+	f.core.Close()
+	if err := os.Remove(filepath.Join(f.binDir, testBlocklistName)); err != nil {
+		t.Fatal(err)
+	}
+
+	next := NewCore(f.state, f.logDir)
+	t.Cleanup(next.Close)
+	if err := next.Boot(context.Background()); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+	if err := next.Restart(context.Background()); err != nil {
+		t.Fatalf("Restart with the file still gone: %v", err)
+	}
+	degraded := agentproto.RevisionOf(body, false) + withoutBlocklistsRevision
+	if snap := next.Snapshot(); snap.Revision != degraded {
+		t.Fatalf("revision after a restart without the file = %q, want %q", snap.Revision, degraded)
+	}
+
+	writeBlocklist(t, f.binDir, "||ads.example^\n") // the master sent the file again: the same list, the same category
+	if err := next.Restart(context.Background()); err != nil {
+		t.Fatalf("Restart with the file back: %v", err)
+	}
+	if snap := next.Snapshot(); snap.Revision != agentproto.RevisionOf(body, false) {
+		t.Fatalf("revision after a restart with the file back = %q, want the plain one", snap.Revision)
+	}
+	if got := f.ranRules(); !slices.Equal(got, []string{"api", "direct"}) {
+		t.Fatalf("the core ran the rules %v, want the blocklist rule back", got)
+	}
+}
+
+// The master sees the other revision, sends the file and pushes the config again. It is the same config as the one the
+// core runs, yet it must not be taken for a noop while the core runs without a rule of it.
+func TestPushingTheSameConfigAgainHealsACoreThatStartedWithoutABlocklist(t *testing.T) {
+	f := newFixture(t)
+	body := f.applyWithBlocklist("||ads.example^\n")
+	f.core.Close()
+	if err := os.Remove(filepath.Join(f.binDir, testBlocklistName)); err != nil {
+		t.Fatal(err)
+	}
+	next := NewCore(f.state, f.logDir)
+	t.Cleanup(next.Close)
+	if err := next.Boot(context.Background()); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+
+	writeBlocklist(t, f.binDir, "||ads.example^\n")
+	resp, err := next.Apply(context.Background(), body, false)
+	if err != nil || resp.Applied == agentproto.AppliedNoop {
+		t.Fatalf("Apply of the same config = %+v, %v, want it applied and not taken for a noop", resp, err)
+	}
+	if snap := next.Snapshot(); snap.Revision != agentproto.RevisionOf(body, false) {
+		t.Fatalf("revision after the push = %q, want the plain one", snap.Revision)
+	}
+	if got := f.ranRules(); !slices.Equal(got, []string{"api", "direct"}) {
+		t.Fatalf("the core ran the rules %v, want the blocklist rule back", got)
 	}
 }
 

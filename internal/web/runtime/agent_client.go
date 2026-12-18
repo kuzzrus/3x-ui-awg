@@ -315,8 +315,18 @@ func (c *AgentClient) PutDecoySite(ctx context.Context, digest, path string) (*a
 
 // Geo lists the geo files the agent holds.
 func (c *AgentClient) Geo(ctx context.Context) (*agentproto.GeoFiles, error) {
+	return c.GeoWithSums(ctx, nil)
+}
+
+// GeoWithSums lists the geo files the agent holds, with the SHA-256 of those called names. An agent from
+// before the digests lists them without one.
+func (c *AgentClient) GeoWithSums(ctx context.Context, names []string) (*agentproto.GeoFiles, error) {
+	var query url.Values
+	if len(names) > 0 {
+		query = url.Values{agentproto.QueryGeoSums: {strings.Join(names, ",")}}
+	}
 	var out agentproto.GeoFiles
-	if err := c.do(ctx, http.MethodGet, agentproto.PathGeo, nil, nil, agentGeoListTimeout, maxAnswerBytes, &out); err != nil {
+	if err := c.do(ctx, http.MethodGet, agentproto.PathGeo, query, nil, agentGeoListTimeout, maxAnswerBytes, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -325,7 +335,7 @@ func (c *AgentClient) Geo(ctx context.Context) (*agentproto.GeoFiles, error) {
 // PutGeo sends the file at path to the agent as the geo file called name, gzipped on the way. The
 // agent checks what it read against the digest taken here, so a file that changes meanwhile is refused.
 func (c *AgentClient) PutGeo(ctx context.Context, name, path string) (*agentproto.GeoFile, error) {
-	digest, err := fileSha256(path)
+	digest, err := FileSha256(path)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +391,8 @@ func (c *AgentClient) PutGeo(ctx context.Context, name, path string) (*agentprot
 	return &stored, nil
 }
 
-func fileSha256(path string) (string, error) {
+// FileSha256 is the hex SHA-256 of the file at path, the digest an agent checks a geo file against.
+func FileSha256(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err

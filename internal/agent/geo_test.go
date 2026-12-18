@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 )
@@ -120,6 +122,86 @@ func TestServerListsNoGeoFilesAsAnEmptyList(t *testing.T) {
 	r := s.authed(http.MethodGet, agentproto.PathGeo, nil)
 	if r.status != http.StatusOK || !strings.Contains(r.body, `"files":[]`) {
 		t.Fatalf("answer = %d %s, want an empty list and not null", r.status, r.body)
+	}
+}
+
+const testBlocklistFile = "geosite_3xui_adguard_0123456789abcdef0123456789abcdef.dat"
+
+// geoWithSums lists the geo files the way the master does, asking for the digest of the files in names.
+func (s *serverFixture) geoWithSums(names string) []agentproto.GeoFile {
+	s.t.Helper()
+	path := agentproto.PathGeo
+	if names != "" {
+		path += "?" + url.Values{agentproto.QueryGeoSums: {names}}.Encode()
+	}
+	return decode[agentproto.GeoFiles](s.t, s.authed(http.MethodGet, path, nil), http.StatusOK).Files
+}
+
+func TestServerGivesTheDigestOfTheGeoFilesTheMasterNamesAndOfNoOther(t *testing.T) {
+	s := newServerFixture(t)
+	s.write("geoip.dat", "12345")
+	s.write(testBlocklistFile, "compiled blocklist")
+
+	byName := map[string]agentproto.GeoFile{}
+	files := s.geoWithSums(testBlocklistFile + ",../geoip.dat,absent.dat,not a name")
+	for _, file := range files {
+		byName[file.Name] = file
+	}
+	if len(files) != 2 || byName[testBlocklistFile].Sha256 != digestOf([]byte("compiled blocklist")) {
+		t.Fatalf("files = %+v, want both held files and the digest of the one that was named", files)
+	}
+	if got := byName["geoip.dat"].Sha256; got != "" {
+		t.Fatalf("geoip.dat came with the digest %q, though the master did not name it", got)
+	}
+	for _, file := range s.geoWithSums("") {
+		if file.Sha256 != "" {
+			t.Fatalf("a listing that asked for no digests gave one for %s", file.Name)
+		}
+	}
+}
+
+func TestServerGivesTheDigestOfAFileThatChangedAndNotTheOldOne(t *testing.T) {
+	s := newServerFixture(t)
+	s.write(testBlocklistFile, "first version of the list")
+	if got := s.geoWithSums(testBlocklistFile)[0].Sha256; got != digestOf([]byte("first version of the list")) {
+		t.Fatalf("digest = %s, want that of the first version", got)
+	}
+
+	// The master replaces the file when its list refreshes, which the agent stores whole.
+	second := []byte("second version, which is longer")
+	if r := s.putGeo(testBlocklistFile, digestOf(second), second, ""); r.status != http.StatusOK {
+		t.Fatalf("PUT answered %d %s", r.status, r.body)
+	}
+	if got := s.geoWithSums(testBlocklistFile)[0].Sha256; got != digestOf(second) {
+		t.Fatalf("digest after the upload = %s, want that of the second version", got)
+	}
+
+	// The same length and other bytes, with the modification time moved on: the digest follows.
+	third := []byte("third version, which is longest")
+	if len(third) != len(second) {
+		t.Fatalf("test data: %d and %d bytes", len(third), len(second))
+	}
+	s.write(testBlocklistFile, string(third))
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(filepath.Join(s.binDir, testBlocklistFile), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.geoWithSums(testBlocklistFile)[0].Sha256; got != digestOf(third) {
+		t.Fatalf("digest after a rewrite of the same length = %s, want that of the third version", got)
+	}
+}
+
+func TestGeoSumNamesTakesAtMostTheLimitAndOnlyValidNames(t *testing.T) {
+	var names []string
+	for i := range agentproto.MaxGeoSums + 8 {
+		names = append(names, "geosite_"+strconv.Itoa(i)+".dat")
+	}
+	got := geoSumNames("bad name.dat,../x.dat," + strings.Join(names, ","))
+	if len(got) != agentproto.MaxGeoSums {
+		t.Fatalf("%d names kept, want %d", len(got), agentproto.MaxGeoSums)
+	}
+	if got["bad name.dat"] || got["../x.dat"] {
+		t.Fatalf("invalid names were kept: %v", got)
 	}
 }
 

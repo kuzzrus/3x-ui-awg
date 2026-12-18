@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,12 @@ type syncGeoAgent struct {
 	attempts int
 	broken   bool          // answer the PUTs with a 500
 	gate     chan struct{} // when set, a PUT waits until it is closed
+
+	// What it holds beyond the names: the content of a file, which gives its size and digest, with 1 byte and no
+	// digest for any other. noSums makes it an agent from before the digests, which never gives one.
+	content  map[string][]byte
+	noSums   bool
+	sumsAsks []string // the sums query of each listing, "" for one that asked for none
 }
 
 type syncGeoPut struct {
@@ -44,9 +51,18 @@ func (f *syncAgentFixture) serveGeo(w http.ResponseWriter, r *http.Request) bool
 	switch r.Method {
 	case http.MethodGet:
 		geo.gets++
+		asked := r.URL.Query().Get(agentproto.QueryGeoSums)
+		geo.sumsAsks = append(geo.sumsAsks, asked)
 		files := []agentproto.GeoFile{}
 		for _, name := range geo.held {
-			files = append(files, agentproto.GeoFile{Name: name, Size: 1})
+			file := agentproto.GeoFile{Name: name, Size: 1}
+			if content, ok := geo.content[name]; ok {
+				file.Size = int64(len(content))
+				if sum := sha256.Sum256(content); !geo.noSums && slices.Contains(strings.Split(asked, ","), name) {
+					file.Sha256 = hex.EncodeToString(sum[:])
+				}
+			}
+			files = append(files, file)
 		}
 		_ = json.NewEncoder(w).Encode(agentproto.GeoFiles{Files: files})
 	case http.MethodPut:
@@ -72,7 +88,13 @@ func (f *syncAgentFixture) serveGeo(w http.ResponseWriter, r *http.Request) bool
 		query := r.URL.Query()
 		name := query.Get(agentproto.QueryGeoName)
 		geo.puts = append(geo.puts, syncGeoPut{name: name, digest: query.Get(agentproto.QueryGeoSha256), content: content})
-		geo.held = append(geo.held, name)
+		if !slices.Contains(geo.held, name) {
+			geo.held = append(geo.held, name)
+		}
+		if geo.content == nil {
+			geo.content = map[string][]byte{}
+		}
+		geo.content[name] = content
 		_ = json.NewEncoder(w).Encode(agentproto.GeoFile{Name: name, Size: int64(len(content))})
 	default:
 		return false
@@ -490,5 +512,170 @@ func TestAgentSyncStartsNoSecondSendWhileGeoFilesAreOnTheirWay(t *testing.T) {
 	}
 	if got := len(f.geoPuts()); got != 1 || len(f.pushed()) != 1 {
 		t.Fatalf("stored files = %d, pushes = %d, want one of each", got, len(f.pushed()))
+	}
+}
+
+// A blocklist file keeps its name when its list refreshes, and the category the config reads follows the content, so
+// the agent has to say what it holds and not only that it holds something under the name.
+const syncBlocklistFile = "geosite_3xui_adguard_0123456789abcdef0123456789abcdef.dat"
+
+func (f *syncAgentFixture) geoSumsAsked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.geo.sumsAsks)
+}
+
+func TestAgentSyncReplacesABlocklistFileWhoseContentChangedBeforeTheConfig(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	f.geo = &syncGeoAgent{
+		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
+		content: map[string][]byte{syncBlocklistFile: []byte("compiled before the refresh")},
+	}
+	fresh := bytes.Repeat([]byte("compiled after the refresh "), 200)
+	masterGeoFiles(t, map[string][]byte{syncBlocklistFile: fresh})
+	templateReadsGeoFile(t, syncBlocklistFile)
+	svc := &AgentSyncService{}
+	f.markDirty()
+
+	if err := f.sync(svc, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if got := len(f.pushed()); got != 0 {
+		t.Fatalf("%d config pushes while the agent holds the old file, want none: its core would refuse the new category", got)
+	}
+	waitForGeoSend(t, svc, f.nodeID)
+	puts := f.geoPuts()
+	if len(puts) != 1 || puts[0].name != syncBlocklistFile || !bytes.Equal(puts[0].content, fresh) {
+		t.Fatalf("geo files sent = %+v, want the refreshed blocklist file once", puts)
+	}
+	if asked := f.geoSumsAsked(); len(asked) == 0 || asked[0] != syncBlocklistFile {
+		t.Fatalf("digests asked for = %q, want the blocklist file", asked)
+	}
+
+	if err := f.sync(svc, nil); err != nil {
+		t.Fatalf("Sync after the file arrived: %v", err)
+	}
+	if got := len(f.pushed()); got != 1 {
+		t.Fatalf("%d pushes on the tick after the file, want the config", got)
+	}
+	if _, attempts := f.geoCalls(); attempts != 1 {
+		t.Fatalf("%d uploads in all, want the one: a file the agent now holds is not sent again", attempts)
+	}
+}
+
+func TestAgentSyncLeavesABlocklistFileTheAgentHoldsInItsCurrentVersion(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	current := bytes.Repeat([]byte("compiled list "), 200)
+	f.geo = &syncGeoAgent{
+		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
+		content: map[string][]byte{syncBlocklistFile: current},
+	}
+	masterGeoFiles(t, map[string][]byte{syncBlocklistFile: current})
+	templateReadsGeoFile(t, syncBlocklistFile)
+	f.markDirty()
+
+	if err := f.sync(&AgentSyncService{}, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if got := len(f.pushed()); got != 1 {
+		t.Fatalf("%d pushes, want the config at once", got)
+	}
+	if _, attempts := f.geoCalls(); attempts != 0 {
+		t.Fatalf("%d uploads of a file the agent holds in its current version, want none", attempts)
+	}
+}
+
+// An agent from before the digests cannot say what it holds, so the panel goes by what it sent it, and must not send the
+// same file on every tick in place of the config.
+func TestAgentSyncSendsABlocklistFileOnceToAnAgentWithoutDigests(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	f.geo = &syncGeoAgent{
+		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
+		noSums:  true,
+		content: map[string][]byte{syncBlocklistFile: []byte("short old list")},
+	}
+	fresh := bytes.Repeat([]byte("compiled after the refresh "), 200)
+	masterGeoFiles(t, map[string][]byte{syncBlocklistFile: fresh})
+	templateReadsGeoFile(t, syncBlocklistFile)
+	svc := &AgentSyncService{}
+	f.markDirty()
+
+	if err := f.sync(svc, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	waitForGeoSend(t, svc, f.nodeID)
+	if got := len(f.geoPuts()); got != 1 {
+		t.Fatalf("%d uploads for a file of another size, want 1", got)
+	}
+	if err := f.sync(svc, nil); err != nil {
+		t.Fatalf("Sync after the file arrived: %v", err)
+	}
+	if got := len(f.pushed()); got != 1 {
+		t.Fatalf("%d pushes on the tick after the file, want the config: an agent that cannot give a digest must not be sent the file again", got)
+	}
+	if _, attempts := f.geoCalls(); attempts != 1 {
+		t.Fatalf("%d uploads in all, want the one", attempts)
+	}
+}
+
+// A refreshed list can compile to the same size, and an agent that gives no digest then holds a file that the new
+// config names no category of: it would refuse every config. So a size is not trusted, and the file is sent.
+func TestAgentSyncSendsABlocklistFileOfTheSameSizeToAnAgentWithoutDigests(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	f.geo = &syncGeoAgent{
+		held:    []string{"geoip.dat", "geosite.dat", syncBlocklistFile},
+		noSums:  true,
+		content: map[string][]byte{syncBlocklistFile: []byte("same length, one")},
+	}
+	masterGeoFiles(t, map[string][]byte{syncBlocklistFile: []byte("same length, two")})
+	templateReadsGeoFile(t, syncBlocklistFile)
+	svc := &AgentSyncService{}
+	f.markDirty()
+
+	if err := f.sync(svc, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if got := len(f.pushed()); got != 0 {
+		t.Fatalf("%d pushes before the file, want none", got)
+	}
+	waitForGeoSend(t, svc, f.nodeID)
+	puts := f.geoPuts()
+	if len(puts) != 1 || string(puts[0].content) != "same length, two" {
+		t.Fatalf("geo files sent = %+v, want the file of the panel once", puts)
+	}
+}
+
+func TestAgentSyncAsksForDigestsOfBlocklistFilesAndOfNoOtherFile(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	current := []byte("compiled list")
+	f.geo = &syncGeoAgent{
+		held:    []string{"geoip.dat", "geosite.dat", "geoip_x.dat", syncBlocklistFile},
+		content: map[string][]byte{syncBlocklistFile: current},
+	}
+	masterGeoFiles(t, map[string][]byte{"geoip_x.dat": []byte("regional"), syncBlocklistFile: current})
+	templateReadsGeoFile(t, "geoip_x.dat")
+	templateReadsGeoFile(t, syncBlocklistFile)
+	f.markDirty()
+
+	if err := f.sync(&AgentSyncService{}, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if asked := f.geoSumsAsked(); !slices.Equal(asked, []string{syncBlocklistFile}) {
+		t.Fatalf("digests asked for = %q, want the blocklist file alone", asked)
+	}
+}
+
+func TestAgentSyncAsksForNoDigestsWhenTheConfigReadsNoBlocklistFile(t *testing.T) {
+	f := newSyncAgentFixture(t)
+	f.geo = &syncGeoAgent{held: []string{"geoip.dat", "geosite.dat", "geoip_x.dat"}}
+	masterGeoFiles(t, map[string][]byte{"geoip_x.dat": []byte("regional")})
+	templateReadsGeoFile(t, "geoip_x.dat")
+	f.markDirty()
+
+	if err := f.sync(&AgentSyncService{}, nil); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if asked := f.geoSumsAsked(); !slices.Equal(asked, []string{""}) {
+		t.Fatalf("digests asked for = %q, want one plain listing that asks for none", asked)
 	}
 }

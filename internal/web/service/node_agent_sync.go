@@ -42,10 +42,11 @@ type agentSyncState struct {
 	sendingGeo     bool // geo files are on their way, and the config waits for them
 	geoFailures    int  // uploads that failed in a row
 	geoRetryAt     time.Time
-	sidecarsRetry  time.Time // the helper programs are not sent again before then
-	decoyRetry     time.Time // nor the decoy
-	sendingSite    bool      // a decoy site is on its way
-	siteFailures   int       // sends of it that failed in a row
+	geoSent        map[string]string // digest of each blocklist file the agent took last, for an agent that gives none
+	sidecarsRetry  time.Time         // the helper programs are not sent again before then
+	decoyRetry     time.Time         // nor the decoy
+	sendingSite    bool              // a decoy site is on its way
+	siteFailures   int               // sends of it that failed in a row
 	siteRetryAt    time.Time
 	siteTaken      string // the site the agent took last, and when: it is not sent again at once
 	siteTakenAt    time.Time

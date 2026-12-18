@@ -301,8 +301,11 @@ The generated rule runs after the internal API rule and before your own rules.
 Keep the `blocked` outbound in your configuration. To stop using a list, remove
 its URL and save again.
 
-The blocklists apply to the panel's own Xray core only. The core of an
-[agent node](/docs/operations/multi-node) does not receive them.
+The blocklists apply to the panel's own Xray core and to every
+[agent node](/docs/operations/multi-node). The panel sends the compiled files
+with the node's configuration and sends a file again whenever its list changes.
+An agent without a `blocked` outbound (a `nodeTags` filter can leave it off)
+blocks the matches through the blackhole that stands in for a missing outbound.
 
 The panel reserves `geosite_3xui_adguard_<32hex>.dat` files for these lists.
 You can't select them manually. If a manual rule already references one, the

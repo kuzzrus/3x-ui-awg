@@ -770,13 +770,8 @@ func (s *XrayService) newConfigFromTemplate(db *gorm.DB, scope configScope) (*xr
 	xrayConfig.LogConfig = resolveXrayLogPaths(xrayConfig.LogConfig)
 	xrayConfig.API = ensureAPIServices(xrayConfig.API)
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
-	// The lists are compiled into geo files of the panel's own asset folder, which an agent node does not
-	// hold, so they reach the panel's own core only.
-	var blocklists []string
-	if !scope.agent {
-		blocklists = template.adGuardTokens()
-	}
-	xrayConfig.RouterConfig = runtimeRouting(xrayConfig.RouterConfig, scope, blocklists)
+	// The lists are compiled into geo files of the panel's asset folder; an agent node gets them with its config.
+	xrayConfig.RouterConfig = runtimeRouting(xrayConfig.RouterConfig, scope, template.adGuardTokens())
 	var left map[string][]string
 	xrayConfig.OutboundConfigs, left = scopeOutbounds(xrayConfig.OutboundConfigs, scope)
 	// A pasted or restored template can carry pre-#6258 XHTTP keys, a pre-26.10.10 xdns mask or a
