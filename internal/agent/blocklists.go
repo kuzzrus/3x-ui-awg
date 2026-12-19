@@ -3,8 +3,14 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray/geodata"
@@ -77,4 +83,56 @@ func blocklistMissing(store *geodata.Store, token string) bool {
 		}
 	}
 	return true
+}
+
+// blocklistGrace is how long a list file stays after it was last written even when no config reads it: the master sends
+// a file a moment before the config that names it.
+const blocklistGrace = time.Hour
+
+// staleBlocklists names the panel-owned AdGuard files in dir that none of configs mentions and that were last written
+// no later than cutoff. A link or anything else that is not a regular file is not the agent's to remove.
+func staleBlocklists(dir string, cutoff time.Time, configs ...[]byte) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	read := bytes.ToLower(bytes.Join(configs, nil))
+	var stale []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !geodata.IsAdGuardFile(name) || !entry.Type().IsRegular() || bytes.Contains(read, []byte(strings.ToLower(name))) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && !info.ModTime().After(cutoff) {
+			stale = append(stale, name)
+		}
+	}
+	return stale
+}
+
+// pruneBlocklists removes the files of lists that were taken out of the template, which the master never asks for again.
+// A file that the config a reboot would start reads stays too, and with that config unreadable nothing is removed.
+func (c *Core) pruneBlocklists() {
+	c.mu.Lock()
+	cur := c.current
+	c.mu.Unlock()
+	if cur == nil {
+		return
+	}
+	saved, err := c.state.LastGood()
+	if err != nil {
+		return
+	}
+	configs := [][]byte{cur.body}
+	if saved != nil {
+		configs = append(configs, saved.Body)
+	}
+	dir := config.GetBinFolderPath()
+	for _, name := range staleBlocklists(dir, time.Now().Add(-blocklistGrace), configs...) {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			logger.Warning("agent: could not remove a blocklist file that no config reads:", err)
+			continue
+		}
+		logger.Infof("agent: removed the blocklist file %s, which no config reads any more", name)
+	}
 }

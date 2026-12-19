@@ -614,3 +614,77 @@ func TestStatsNameTheConfigEvenWhenTheCoreIsDown(t *testing.T) {
 		t.Fatalf("stats = %+v, want revision %s and no start time", stats, want)
 	}
 }
+
+func wantFile(t *testing.T, dir, name string, want bool) {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, name))
+	if exists := err == nil; exists != want {
+		t.Fatalf("%s exists = %v, want %v", name, exists, want)
+	}
+}
+
+// The master never asks for the file of a list again once the list is out of the template, so the agent is the one to
+// remove it, and only that: a file written a moment ago may belong to a config on its way, and a custom file is the admin's.
+func TestApplyRemovesTheFileOfAListThatNoConfigReadsAnyMore(t *testing.T) {
+	f := newFixture(t)
+	touch(t, f.binDir, reservedName("f"), 3*blocklistGrace)
+	touch(t, f.binDir, reservedName("e"), time.Minute)
+	touch(t, f.binDir, "geosite_custom.dat", 3*blocklistGrace)
+	f.applyWithBlocklist("||ads.example^\n")
+
+	wantFile(t, f.binDir, reservedName("f"), false)
+	wantFile(t, f.binDir, reservedName("e"), true)
+	wantFile(t, f.binDir, "geosite_custom.dat", true)
+	wantFile(t, f.binDir, testBlocklistName, true)
+}
+
+func TestBootRemovesTheFileOfAListThatNoConfigReadsAnyMore(t *testing.T) {
+	f := newFixture(t)
+	f.applyWithBlocklist("||ads.example^\n")
+	f.core.Close()
+	touch(t, f.binDir, reservedName("f"), 3*blocklistGrace)
+
+	next := NewCore(f.state, f.logDir)
+	t.Cleanup(next.Close)
+	if err := next.Boot(context.Background()); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+	wantFile(t, f.binDir, reservedName("f"), false)
+	wantFile(t, f.binDir, testBlocklistName, true)
+}
+
+// A config that does not run is not the config the node keeps, and the files it would have read are still wanted.
+func TestAConfigTheCoreRefusesRemovesNoFile(t *testing.T) {
+	f := newFixture(t)
+	f.mustApply(f.config("a").compact(t))
+	touch(t, f.binDir, reservedName("f"), 3*blocklistGrace)
+	if _, err := f.apply(f.config(markerFailTest).compact(t)); err == nil {
+		t.Fatal("the core took a config it should have refused")
+	}
+	wantFile(t, f.binDir, reservedName("f"), true)
+}
+
+// A reboot starts the saved config, which may differ from the running one for a moment, so both are read; and with the
+// saved one unreadable nothing can be said about what a reboot needs.
+func TestPruneKeepsWhatTheSavedConfigReadsAndRemovesNothingWhenItIsUnreadable(t *testing.T) {
+	f := newFixture(t)
+	f.applyWithBlocklist("||ads.example^\n")
+	saved := []byte(`{"routing":{"rules":[{"domain":["ext:` + reservedName("b") + `:block-1"]}]}}`)
+	if err := f.state.SaveLastGood(saved, false); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, f.binDir, reservedName("b"), 3*blocklistGrace)
+	touch(t, f.binDir, reservedName("f"), 3*blocklistGrace)
+
+	f.core.pruneBlocklists()
+	wantFile(t, f.binDir, testBlocklistName, true)
+	wantFile(t, f.binDir, reservedName("b"), true)
+	wantFile(t, f.binDir, reservedName("f"), false)
+
+	touch(t, f.binDir, reservedName("f"), 3*blocklistGrace)
+	if err := os.WriteFile(filepath.Join(f.state.dir, lastGoodFile), []byte("{broken"), stateMode); err != nil {
+		t.Fatal(err)
+	}
+	f.core.pruneBlocklists()
+	wantFile(t, f.binDir, reservedName("f"), true)
+}
