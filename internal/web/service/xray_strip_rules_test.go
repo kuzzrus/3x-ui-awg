@@ -19,6 +19,52 @@ func rulesOf(t *testing.T, raw json_util.RawMessage) []map[string]any {
 	return parsed.Rules
 }
 
+const blocklistToken = "ext:geosite_3xui_adguard_00000000000000000000000000000000.dat:block-1"
+
+// The routing of a template can hold no rules, or be missing altogether, and the lists it has still block.
+func TestBlocklistRuleIsAddedToRoutingWithoutRules(t *testing.T) {
+	cases := []struct{ name, routing, strategy string }{
+		{"no routing at all", "", ""},
+		{"a routing of null", "null", ""},
+		{"no rules key", `{"domainStrategy":"AsIs"}`, "AsIs"},
+		{"an empty list of rules", `{"domainStrategy":"AsIs","rules":[]}`, "AsIs"},
+		{"rules of null", `{"domainStrategy":"AsIs","rules":null}`, "AsIs"},
+	}
+	for _, c := range cases {
+		t.Run(c.name+" gets the rule", func(t *testing.T) {
+			got := runtimeRouting(json_util.RawMessage(c.routing), configScope{}, []string{blocklistToken})
+			rules := rulesOf(t, got)
+			if len(rules) != 1 || rules[0]["type"] != "field" || rules[0]["outboundTag"] != "blocked" {
+				t.Fatalf("want the one blocklist rule, got %s", got)
+			}
+			if domain, _ := rules[0]["domain"].([]any); len(domain) != 1 || domain[0] != blocklistToken {
+				t.Fatalf("the rule reads %v, want the token %s", rules[0]["domain"], blocklistToken)
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(got, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if strategy, _ := parsed["domainStrategy"].(string); strategy != c.strategy {
+				t.Fatalf("the routing's own keys changed: %s", got)
+			}
+		})
+		t.Run(c.name+" stays as it is without lists", func(t *testing.T) {
+			if got := runtimeRouting(json_util.RawMessage(c.routing), configScope{}, nil); string(got) != c.routing {
+				t.Fatalf("routing %q became %s", c.routing, got)
+			}
+		})
+	}
+
+	t.Run("rules that are not a list are left to the template", func(t *testing.T) {
+		for _, routing := range []string{`{"rules":"all"}`, `{"rules":{"outboundTag":"direct"}}`, `{"rules":`} {
+			in := json_util.RawMessage(routing)
+			if got := runtimeRouting(in, configScope{}, []string{blocklistToken}); string(got) != routing {
+				t.Fatalf("routing %q became %s", routing, got)
+			}
+		}
+	})
+}
+
 func TestStripDisabledRules(t *testing.T) {
 	t.Run("empty config is returned untouched", func(t *testing.T) {
 		if got := runtimeRouting(nil, configScope{}, nil); got != nil {
