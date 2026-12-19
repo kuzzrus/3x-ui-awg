@@ -85,16 +85,6 @@ func pausingConfigTestCore(t *testing.T, gate string) string {
 	return strings.Replace(script, marker, marker+pause, 1)
 }
 
-func waitForGateFile(t *testing.T, path string) {
-	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-	}
-	t.Fatalf("%s never appeared", filepath.Base(path))
-}
-
 type replacedCoreFixture struct {
 	gate    string
 	inbound *model.Inbound
@@ -161,7 +151,19 @@ func (fx *replacedCoreFixture) restartHeldAfterItsBuild(t *testing.T) (finish fu
 	}
 	restarted := make(chan error, 1)
 	go func() { restarted <- fx.service.RestartXrayFrom(true, XrayOriginManual) }()
-	waitForGateFile(t, filepath.Join(fx.gate, "reached"))
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(fx.gate, "reached")); err == nil {
+			break
+		}
+		select {
+		case err := <-restarted:
+			t.Fatalf("the restart ended before its config test paused: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the restart never reached its config test")
+		}
+	}
 	return func() {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(fx.gate, "release"), nil, 0o600); err != nil {
