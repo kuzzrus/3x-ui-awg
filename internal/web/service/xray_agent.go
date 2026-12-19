@@ -7,6 +7,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/amneziawg"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -23,7 +24,7 @@ func (s *XrayService) GetAgentConfig(nodeID int) (*xray.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := inertAmneziaWGOutbounds(xrayConfig); err != nil {
+	if err := inertTunnelOutbounds(xrayConfig); err != nil {
 		return nil, err
 	}
 	inbounds, err := s.inboundService.GetInboundsByNode(nodeID)
@@ -49,8 +50,8 @@ func (s *XrayService) GetAgentConfig(nodeID int) (*xray.Config, error) {
 	if err := mergeActiveSubscriptionOutbounds(db, xrayConfig, templateConfig, false); err != nil {
 		return nil, err
 	}
-	// An agent hosts no tunnel, so a subscribed amneziawg outbound goes inert like the template's.
-	if err := inertAmneziaWGOutbounds(xrayConfig); err != nil {
+	// An agent hosts no tunnel, so a subscribed amneziawg or openvpn outbound goes inert like the template's.
+	if err := inertTunnelOutbounds(xrayConfig); err != nil {
 		return nil, err
 	}
 	notes := append(repairLeftOut(xrayConfig, left), leaveNodesOutOfBalancers(xrayConfig)...)
@@ -69,9 +70,18 @@ func (s *XrayService) RenderAgentConfig(nodeID int) ([]byte, error) {
 	return json.MarshalIndent(xrayConfig, "", "  ")
 }
 
-// inertAmneziaWGOutbounds swaps each amneziawg outbound for a same-tag blackhole: the master's socks
-// bridge needs a sidecar an agent lacks and a password that is new with every master process.
-func inertAmneziaWGOutbounds(cfg *xray.Config) error {
+// inertTunnelOutbounds makes the outbounds an agent cannot host inert: the panel runs an amneziawg tunnel through a
+// socks bridge and an openvpn client in its own process, and the core of an agent knows neither.
+func inertTunnelOutbounds(cfg *xray.Config) error {
+	if err := inertOutbounds(cfg, "amneziawg", amneziawg.IsAmneziaWGOutbound); err != nil {
+		return err
+	}
+	return inertOutbounds(cfg, "openvpn", func(raw []byte) bool { return openvpn.IsOutbound(raw) })
+}
+
+// inertOutbounds swaps each outbound that matches for a same-tag blackhole, so that the rules and balancers that
+// name it stay valid and what they send there goes nowhere.
+func inertOutbounds(cfg *xray.Config, name string, matches func([]byte) bool) error {
 	if len(cfg.OutboundConfigs) == 0 {
 		return nil
 	}
@@ -81,14 +91,14 @@ func inertAmneziaWGOutbounds(cfg *xray.Config) error {
 	}
 	changed := false
 	for i, raw := range outbounds {
-		if !amneziawg.IsAmneziaWGOutbound(raw) {
+		if !matches(raw) {
 			continue
 		}
 		var probe struct {
 			Tag string `json:"tag"`
 		}
 		if err := json.Unmarshal(raw, &probe); err != nil || probe.Tag == "" {
-			return fmt.Errorf("amneziawg outbound %d: tag must be a non-empty string", i)
+			return fmt.Errorf("%s outbound %d: tag must be a non-empty string", name, i)
 		}
 		replacement, err := json.Marshal(map[string]string{"protocol": "blackhole", "tag": probe.Tag})
 		if err != nil {

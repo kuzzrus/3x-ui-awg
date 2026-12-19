@@ -45,10 +45,13 @@ func (s *XrayService) attemptXrayRecovery(candidate *xrayRecoveryCandidate, even
 		s.SetToNeedReconcile()
 		if err != nil {
 			event.Event, event.Reason = "apply_failed", "tuic_relay_unready"
-			xrayState.holdBack("previous authorized inbounds were restored, but a TUIC relay is not ready")
+			// Each slot must stay readable alone: the mismatch text omits the
+			// restore clause the TUIC text carries.
+			xrayState.setMismatchCause("candidate failed to start")
+			xrayState.setTuicCause("previous authorized inbounds were restored, but a TUIC relay is not ready")
 		} else {
 			event.Event, event.Reason = "restored", "candidate_start_failed"
-			xrayState.holdBack("candidate failed to start; previous authorized inbounds were restored")
+			xrayState.setMismatchCause("candidate failed to start; previous authorized inbounds were restored")
 		}
 	case retryableXrayRecoveryDBError(err):
 		err = errors.Join(errXrayRecoveryDBUnavailable, err)
@@ -77,14 +80,14 @@ func (s *XrayService) restoreAdditiveXrayConfig(candidate *xrayRecoveryCandidate
 
 	prior := candidate.config
 	db := database.GetDB()
-	var desired *xray.Config
+	retained := false
 	if err := withXrayRecoveryConnection(db, func(conn *gorm.DB) (err error) {
-		desired, err = s.readXrayRecoveryConfig(conn)
+		retained, err = s.retainsPriorXrayConfigOn(context.Background(), conn, prior)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	if !retainsPriorXrayConfig(desired, prior) {
+	if !retained {
 		return nil, nil
 	}
 	if err := xray.PreflightConfig(prior); err != nil {
@@ -102,11 +105,11 @@ func (s *XrayService) restoreAdditiveXrayConfig(candidate *xrayRecoveryCandidate
 				return err
 			}
 			// Use the pinned connection for the fresh read, including on a one-slot pool.
-			desired, err := s.readXrayRecoveryConfig(conn)
+			retained, err := s.retainsPriorXrayConfigOn(context.Background(), conn, prior)
 			if err != nil {
 				return err
 			}
-			if !retainsPriorXrayConfig(desired, prior) {
+			if !retained {
 				return nil
 			}
 			if s.beforeRecoveryCommit != nil {
@@ -156,11 +159,11 @@ func (s *XrayService) restoreAdditiveXrayConfig(candidate *xrayRecoveryCandidate
 			// excludes its writers through launch. Traffic and unrelated commits
 			// can advance the token without changing which handlers are authorized.
 			if current != revision {
-				desired, err := s.readXrayRecoveryConfig(tx)
+				retained, err := s.retainsPriorXrayConfigOn(context.Background(), tx, prior)
 				if err != nil {
 					return err
 				}
-				if !retainsPriorXrayConfig(desired, prior) {
+				if !retained {
 					return errXrayRecoveryStale
 				}
 			}
@@ -185,11 +188,11 @@ func (s *XrayService) restoreAdditiveXrayConfig(candidate *xrayRecoveryCandidate
 			return errXrayRecoveryStale
 		}
 		return withXrayRecoveryConnectionCtx(ctx, db, func(conn *gorm.DB) error {
-			fresh, err := s.readXrayRecoveryConfigCtx(ctx, conn)
+			retained, err := s.retainsPriorXrayConfigOn(ctx, conn, prior)
 			if err != nil {
 				return err
 			}
-			if !retainsPriorXrayConfig(fresh, prior) {
+			if !retained {
 				return errXrayRecoveryStale
 			}
 			return checkXrayRecoveryCutoffs(conn.WithContext(ctx))
@@ -218,6 +221,7 @@ func (s *XrayService) restoreAdditiveXrayConfig(candidate *xrayRecoveryCandidate
 	if err != nil {
 		return nil, fmt.Errorf("restore Xray: %w", err)
 	}
+	panelOpenVPN.Apply(prior.OpenVPN)
 	return restored, publishTuicRelayReadiness(prior)
 }
 
@@ -246,8 +250,13 @@ func checkXrayRecoveryCutoffs(tx *gorm.DB) error {
 	return nil
 }
 
-func (s *XrayService) readXrayRecoveryConfig(db *gorm.DB) (*xray.Config, error) {
-	return s.readXrayRecoveryConfigCtx(context.Background(), db)
+func (s *XrayService) retainsPriorXrayConfigOn(ctx context.Context, db *gorm.DB, prior *xray.Config) (bool, error) {
+	desired, err := s.readXrayRecoveryConfigCtx(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	defer panelOpenVPN.Release(desired.OpenVPN)
+	return retainsPriorXrayConfig(desired, prior), nil
 }
 
 func (s *XrayService) readXrayRecoveryConfigCtx(parent context.Context, db *gorm.DB) (*xray.Config, error) {

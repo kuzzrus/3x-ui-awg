@@ -33,6 +33,7 @@ export class AllSetting {
   subShowIdentityOnAllLinks = false;
   subInfoNodeEnable = false;
   subHwidRejectWithConfig = false;
+  subHwidManualImportOnPage = false;
   subHostSortMode: SubHostSortMode = 'inbound-first';
   inboundListOrder: InboundListOrder = 'id';
   subCalendarExpireInclusive = false;
@@ -208,6 +209,8 @@ export class AllSetting {
   frontProxyDecoyTemplate = 'maintenance';
   frontProxyDecoyProxyURL = '';
   nodeDownThreshold = 1;
+  clientTrafficAlertMB = 5000;
+  clientTrafficAlertMinutes = 30;
   hasTgBotToken = false;
   hasTwoFactorToken = false;
   hasLdapPassword = false;

@@ -58,7 +58,7 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 		PublicKey:              server.PublicKey,
 		Address:                addresses,
 		MTU:                    server.MTU,
-		Obfuscation:            server.fullObfuscation(),
+		Obfuscation:            server.fullObfuscation().canonicalRanges(), // rows saved before canonicalisation
 		HeaderProtectionKey:    server.HeaderProtectionKey,
 		ContentPaddingAddition: server.ContentPaddingAddition,
 		RekeyAfterTime:         server.RekeyAfterTime,

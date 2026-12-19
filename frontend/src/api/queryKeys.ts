@@ -10,6 +10,7 @@ export const keys = {
     decoyTemplates: () => ['nodes', 'decoyTemplates'] as const,
     decoySites: () => ['nodes', 'decoySites'] as const,
     overview: () => ['nodes', 'overview'] as const,
+    routing: () => ['nodes', 'routing'] as const,
   },
   hosts: {
     root: () => ['hosts'] as const,
@@ -61,6 +62,8 @@ export const keys = {
     naiveProxyEngine: () => ['xray', 'naiveProxyEngine'] as const,
     naiveProxyCerts: () => ['xray', 'naiveProxyCerts'] as const,
     portGuard: () => ['xray', 'portGuard'] as const,
+    openvpnStatus: () => ['xray', 'openvpnStatus'] as const,
+    masterRouting: () => ['xray', 'masterRouting'] as const,
     geodata: {
       root: () => ['xray', 'geodata'] as const,
       files: () => ['xray', 'geodata', 'files'] as const,

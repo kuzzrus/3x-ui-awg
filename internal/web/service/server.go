@@ -804,20 +804,20 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 	s.resolvePublicIPsInBackground()
 	status.PublicIP.IPv4, status.PublicIP.IPv6 = s.publicIPs()
 
-	// Xray status
-	if s.xrayService.IsXrayRunning() {
+	// Xray status: the published process decides Running even while its stop is
+	// unconfirmed; held-back causes are reported here and in the node list.
+	heldBack := s.xrayService.GetHeldBackConfig()
+	if process := currentXrayProcess(); process != nil && process.IsRunning() {
 		status.Xray.State = Running
-		// A core that runs but was refused the new config is a fault the
-		// operator only ever sees here and in the node list.
-		status.Xray.ErrorMsg = s.xrayService.GetHeldBackConfig()
+		status.Xray.ErrorMsg = heldBack
 	} else {
-		err := s.xrayService.GetXrayErr()
-		if err != nil {
+		refused := s.xrayService.refusedConfig()
+		if refused != "" || s.xrayService.GetXrayErr() != nil {
 			status.Xray.State = Error
 		} else {
 			status.Xray.State = Stop
 		}
-		status.Xray.ErrorMsg = s.xrayService.GetXrayResult()
+		status.Xray.ErrorMsg = joinXrayReasons(refused, s.xrayService.GetXrayResult())
 	}
 	status.Xray.Version = s.xrayService.GetXrayVersion()
 
@@ -1283,8 +1283,10 @@ func (s *ServerService) checkXrayCandidate(staged, version string) error {
 	if err != nil {
 		return err
 	}
-	if err := xray.CheckConfig(staged, cfg); err != nil {
-		return fmt.Errorf("xray %s failed the config check and was not installed: %w", version, err)
+	checkErr := xray.CheckConfig(staged, cfg)
+	panelOpenVPN.Release(cfg.OpenVPN)
+	if checkErr != nil {
+		return fmt.Errorf("xray %s failed the config check and was not installed: %w", version, checkErr)
 	}
 	return nil
 }
@@ -1798,11 +1800,11 @@ func logEntryContains(line string, suffixes []string) bool {
 }
 
 func (s *ServerService) GetConfigJson() (any, error) {
-	config, err := s.xrayService.GetXrayConfig()
+	config, err := s.xrayService.GetRedactedXrayConfig()
 	if err != nil {
 		return nil, err
 	}
-	contents, err := json.MarshalIndent(config, "", "  ")
+	contents, err := json.MarshalIndent(config.Redacted(), "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -3313,8 +3315,9 @@ func walkCertFiles(node any, out []string) []string {
 // proxy). A native handshake replaces the old `xray tls ping` subprocess so the
 // real dial/handshake failure (connection refused, timeout, …) surfaces
 // verbatim. `server` may be host or host:port; the port defaults to 443.
+// sni, when set, replaces the dial host as the SNI, as an outbound's serverName does.
 // allowPrivate lifts the SSRF guard for this one probe (the panel's confirmed opt-in).
-func (s *ServerService) GetRemoteCertHash(server string, allowPrivate bool) ([]string, error) {
+func (s *ServerService) GetRemoteCertHash(server, sni string, allowPrivate bool) ([]string, error) {
 	server = strings.TrimSpace(server)
 	if server == "" {
 		return nil, common.NewError("no server provided")
@@ -3323,6 +3326,10 @@ func (s *ServerService) GetRemoteCertHash(server string, allowPrivate bool) ([]s
 	host, port := server, "443"
 	if h, p, err := stdnet.SplitHostPort(server); err == nil {
 		host, port = h, p
+	}
+	serverName := strings.TrimSpace(sni)
+	if serverName == "" {
+		serverName = host
 	}
 
 	ctx, cancel := context.WithTimeout(netsafe.ContextWithAllowPrivate(context.Background(), allowPrivate), 10*time.Second)
@@ -3335,7 +3342,7 @@ func (s *ServerService) GetRemoteCertHash(server string, allowPrivate bool) ([]s
 	_ = tcpConn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	tlsConn := utls.UClient(tcpConn, &utls.Config{
-		ServerName:         host,
+		ServerName:         serverName,
 		InsecureSkipVerify: true,
 		NextProtos:         []string{"h2", "http/1.1"},
 	}, utls.HelloChrome_Auto)

@@ -374,10 +374,7 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 		s.xrayService.ApplyPendingRestart()
 	})
 
-	go func() {
-		time.Sleep(time.Second * 5)
-		_, _ = s.cron.AddJob(cadenceXrayTraffic, xrayTrafficJob)
-	}()
+	s.startXrayTraffic(xrayTrafficJob)
 
 	// Reconcile mtproto (mtg) sidecars and scrape their traffic
 	mtJob := job.NewMtprotoJob()
@@ -414,6 +411,9 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 
 	s.nodeTrafficJob = job.NewNodeTrafficSyncJob()
 	_, _ = s.cron.AddJob(cadenceNodeTraffic, s.nodeTrafficJob)
+
+	// The cadence is the job's own period: its window counts checks, not seconds.
+	_, _ = s.cron.AddJob("@every "+job.ClientTrafficAlertPeriod.String(), job.NewClientTrafficAlertJob())
 	var moveRunning atomic.Bool
 	_, _ = s.cron.AddFunc("@every 2s", func() {
 		if !moveRunning.CompareAndSwap(false, true) {
@@ -502,6 +502,11 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 			job.NewMemoryReleaseJob().Run()
 		}()
 	}
+}
+
+// startXrayTraffic registers periodic traffic polling immediately without the legacy 5s sleep.
+func (s *Server) startXrayTraffic(trafficJob cron.Job) {
+	_, _ = s.cron.AddJob(cadenceXrayTraffic, trafficJob)
 }
 
 // cpuAlarmWanted reports whether any notifier is configured to receive cpu.high

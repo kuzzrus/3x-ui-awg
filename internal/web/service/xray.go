@@ -25,6 +25,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
 	"github.com/mhsanaei/3x-ui/v3/internal/tuic"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/maskcompat"
@@ -72,12 +73,41 @@ type xrayLifecycle struct {
 	revocationGen        uint64
 	revocationClearedGen uint64
 	unconfirmed          bool
-	// heldBack is why the running core still serves the previous config.
-	heldBack            string
+	causes               heldBackCauses
+	// ownershipUnverified gates API use until a verified promotion replaces it.
 	ownershipUnverified bool
 	startupCancel       context.CancelFunc
 	startupCanceled     bool
 	stopSeq             uint64
+}
+
+// heldBackCauses keeps independent held-back reasons apart: each slot is
+// cleared only by the transition that resolves that cause.
+type heldBackCauses struct {
+	mismatch    string
+	unconfirmed string
+	unreaped    string
+	recovery    string
+	ownership   string
+	tuic        string
+}
+
+type heldBackState struct {
+	causes              heldBackCauses
+	ownershipUnverified bool
+}
+
+func (s *xrayLifecycle) snapshotHeldBack() heldBackState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return heldBackState{causes: s.causes, ownershipUnverified: s.ownershipUnverified}
+}
+
+func (s *xrayLifecycle) restoreHeldBack(state heldBackState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.causes = state.causes
+	s.ownershipUnverified = state.ownershipUnverified
 }
 
 type xrayLaunchAuthority struct {
@@ -114,7 +144,7 @@ func (s *xrayLifecycle) replace(process *xray.Process) {
 	s.lastErr = nil
 	s.recovery = nil
 	s.unconfirmed = false
-	s.heldBack = ""
+	s.causes = heldBackCauses{}
 	s.ownershipUnverified = false
 	s.mu.Unlock()
 	if prev != nil && prev != process {
@@ -142,6 +172,10 @@ func (s *xrayLifecycle) stopUnconfirmedProcess() *xray.Process {
 	return s.stopUnconfirmed
 }
 
+// xrayUnreapedStopReason names an unconfirmed stop without claiming a config
+// apply failure; a specific reap site may later replace it with a narrower cause.
+const xrayUnreapedStopReason = "Xray process has not exited after the stop request"
+
 func (s *xrayLifecycle) markStopUnconfirmed(process *xray.Process) {
 	if process == nil || !process.IsRunning() {
 		return
@@ -149,6 +183,7 @@ func (s *xrayLifecycle) markStopUnconfirmed(process *xray.Process) {
 	s.mu.Lock()
 	if process.IsRunning() {
 		s.stopUnconfirmed = process
+		s.causes.unreaped = xrayUnreapedStopReason
 	}
 	s.mu.Unlock()
 }
@@ -160,6 +195,11 @@ func (s *xrayLifecycle) clearStopUnconfirmed(process *xray.Process) {
 	s.mu.Lock()
 	if s.stopUnconfirmed == process && !process.IsRunning() {
 		s.stopUnconfirmed = nil
+		// Only the generic cause is cleared here; a reap site's narrower cause
+		// keeps its own lifecycle.
+		if s.causes.unreaped == xrayUnreapedStopReason {
+			s.causes.unreaped = ""
+		}
 	}
 	s.mu.Unlock()
 }
@@ -228,7 +268,7 @@ func (s *xrayLifecycle) checkLaunchAuthorityLocked(auth xrayLaunchAuthority) err
 }
 
 // tryPromoteLaunching atomically validates identity, liveness, authority, and ctx before publishing.
-func (s *xrayLifecycle) tryPromoteLaunching(ctx context.Context, candidate *xray.Process, auth xrayLaunchAuthority, ownershipUnverified bool, heldBackReason string) error {
+func (s *xrayLifecycle) tryPromoteLaunching(ctx context.Context, candidate *xray.Process, auth xrayLaunchAuthority, ownershipUnverified bool, ownershipReason string) error {
 	sessionDropMu.Lock()
 	s.mu.Lock()
 	if s.launching != candidate || candidate == nil || !candidate.IsRunning() {
@@ -265,7 +305,12 @@ func (s *xrayLifecycle) tryPromoteLaunching(ctx context.Context, candidate *xray
 	s.recovery = nil
 	s.unconfirmed = false
 	s.ownershipUnverified = ownershipUnverified
-	s.heldBack = heldBackReason
+	// Promotion replaces the serving process, so every prior cause is resolved;
+	// only an unverified promotion carries its ownership cause forward.
+	s.causes = heldBackCauses{}
+	if ownershipUnverified {
+		s.causes.ownership = ownershipReason
+	}
 	s.mu.Unlock()
 	sessionDropMu.Unlock()
 	if prev != nil && prev != candidate {
@@ -311,6 +356,8 @@ func (s *xrayLifecycle) recordFailedLaunch(process *xray.Process, err error) {
 	if s.process == nil || !s.process.IsRunning() {
 		s.result = diag
 		s.lastErr = err
+		// This candidate got past the checks, so an older refusal no longer says why Xray is down.
+		s.causes.mismatch = ""
 	}
 	s.mu.Unlock()
 }
@@ -387,7 +434,7 @@ func (s *xrayLifecycle) markHotStateUnconfirmed() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unconfirmed = true
-	s.heldBack = "hot apply did not confirm the running configuration"
+	s.causes.unconfirmed = "hot apply did not confirm the running configuration"
 }
 
 func (s *xrayLifecycle) pendingRecovery() *xrayRecoveryCandidate {
@@ -400,23 +447,89 @@ func (s *xrayLifecycle) setPendingRecovery(candidate *xrayRecoveryCandidate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if candidate != nil {
-		s.heldBack = xrayRecoveryPendingReason
-	} else if s.heldBack == xrayRecoveryPendingReason {
-		s.heldBack = ""
+		s.causes.recovery = xrayRecoveryPendingReason
+	} else {
+		s.causes.recovery = ""
 	}
 	s.recovery = candidate
 }
 
-func (s *xrayLifecycle) holdBack(reason string) {
+func (s *xrayLifecycle) setMismatchCause(reason string) {
 	s.mu.Lock()
-	s.heldBack = reason
+	s.causes.mismatch = reason
 	s.mu.Unlock()
 }
 
+func (s *xrayLifecycle) clearMismatchCause() {
+	s.setMismatchCause("")
+}
+
+func (s *xrayLifecycle) setTuicCause(reason string) {
+	s.mu.Lock()
+	s.causes.tuic = reason
+	s.mu.Unlock()
+}
+
+func (s *xrayLifecycle) clearTuicCause() {
+	s.setTuicCause("")
+}
+
+const xrayTuicRepairFailureReason = "Xray is running, but a TUIC relay is not ready"
+
+// registerTuicRepairFailure records a failed relay repair without replacing
+// an existing TUIC report, whose wording names how the relay degraded.
+func (s *xrayLifecycle) registerTuicRepairFailure() {
+	s.mu.Lock()
+	if s.causes.tuic == "" {
+		s.causes.tuic = xrayTuicRepairFailureReason
+	}
+	s.mu.Unlock()
+}
+
+func (s *xrayLifecycle) setOwnershipCause(reason string) {
+	s.mu.Lock()
+	s.causes.ownership = reason
+	s.mu.Unlock()
+}
+
+func (s *xrayLifecycle) setUnreapedCause(reason string) {
+	s.mu.Lock()
+	s.causes.unreaped = reason
+	s.mu.Unlock()
+}
+
+func (s *xrayLifecycle) clearUnreapedCause() {
+	s.setUnreapedCause("")
+}
+
+// heldBackReason composes every unresolved cause in a fixed order; a single
+// unresolved cause therefore reads exactly as that cause was recorded.
 func (s *xrayLifecycle) heldBackReason() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.heldBack
+	return joinXrayReasons(
+		s.causes.mismatch, s.causes.unconfirmed, s.causes.unreaped,
+		s.causes.recovery, s.causes.ownership, s.causes.tuic,
+	)
+}
+
+func (s *xrayLifecycle) mismatchReason() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.causes.mismatch
+}
+
+func joinXrayReasons(reasons ...string) string {
+	return strings.Join(slices.DeleteFunc(reasons, func(reason string) bool { return reason == "" }), "; ")
+}
+
+// clearConfirmedApplyCauses drops only what a confirmed apply refutes: the
+// mismatch and TUIC causes. Ownership and unreaped causes survive it.
+func (s *xrayLifecycle) clearConfirmedApplyCauses() {
+	s.mu.Lock()
+	s.causes.mismatch = ""
+	s.causes.tuic = ""
+	s.mu.Unlock()
 }
 
 func (s *xrayLifecycle) storeResult(process *xray.Process, result string) {
@@ -485,10 +598,19 @@ func (s *XrayService) GetXrayErr() error {
 	return err
 }
 
-// GetHeldBackConfig returns why the running core still serves its previous
-// config, or "" when the pending config was applied.
+// GetHeldBackConfig returns the composed held-back diagnostic causes —
+// desired-config mismatch and/or runtime degradations — or "" when none.
 func (s *XrayService) GetHeldBackConfig() string {
 	return xrayState.heldBackReason()
+}
+
+// refusedConfig returns why a down Xray could not be started at all: a refused config runs no
+// process, so neither GetXrayErr nor GetXrayResult knows. The operator's own stop is no fault.
+func (s *XrayService) refusedConfig() string {
+	if isManuallyStopped.Load() {
+		return ""
+	}
+	return xrayState.mismatchReason()
 }
 
 // GetXrayResult returns the result string from the Xray process.
@@ -772,6 +894,16 @@ func (s *XrayService) newConfigFromTemplate(db *gorm.DB, scope configScope) (*xr
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
 	// The lists are compiled into geo files of the panel's asset folder; an agent node gets them with its config.
 	xrayConfig.RouterConfig = runtimeRouting(xrayConfig.RouterConfig, scope, template.adGuardTokens())
+	// What this panel's own masters sent is for its own core, not for the agent nodes it serves.
+	if !scope.agent {
+		masterRouting, err := masterRoutingRows(db)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if xrayConfig.RouterConfig, err = mergeMasterRouting(xrayConfig.RouterConfig, masterRouting); err != nil {
+			return nil, nil, "", err
+		}
+	}
 	var left map[string][]string
 	xrayConfig.OutboundConfigs, left = scopeOutbounds(xrayConfig.OutboundConfigs, scope)
 	// A pasted or restored template can carry pre-#6258 XHTTP keys, a pre-26.10.10 xdns mask or a
@@ -812,16 +944,28 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	return s.getXrayConfig(database.GetDB(), false)
 }
 
+// GetRedactedXrayConfig builds an exportable snapshot without allocating OpenVPN bridges.
+func (s *XrayService) GetRedactedXrayConfig() (*xray.Config, error) {
+	_ = adGuardAssets.Acquire(context.Background(), 1)
+	defer adGuardAssets.Release(1)
+	cfg, _, err := s.buildXrayConfig(database.GetDB(), false, true)
+	return cfg, err
+}
+
+var panelOpenVPN openvpn.Manager
+
+func (s *XrayService) OpenVPNManager() *openvpn.Manager { return &panelOpenVPN }
+
 // getXrayConfig builds the configuration from db. With requireComplete a part that cannot be read fails the
 // build instead of being left out, so that a recovery never starts a core that lacks it.
 func (s *XrayService) getXrayConfig(db *gorm.DB, requireComplete bool) (*xray.Config, error) {
-	xrayConfig, _, err := s.buildXrayConfig(db, requireComplete)
+	xrayConfig, _, err := s.buildXrayConfig(db, requireComplete, false)
 	return xrayConfig, err
 }
 
 // buildXrayConfig is getXrayConfig with the fingerprint of the node outbounds in the config. Only the caller that
 // hands the config to the core records it: a config that is built to be shown was never given to anything.
-func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete bool) (*xray.Config, string, error) {
+func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVPN bool) (_ *xray.Config, _ string, retErr error) {
 	if ctx := db.Statement.Context; ctx != nil && ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
@@ -889,6 +1033,25 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete bool) (*xray.
 	nodeOutbounds := s.expandNodeBalancers(xrayConfig)
 	for _, note := range repairLeftOut(xrayConfig, left) {
 		logger.Warning("panel's own core:", note)
+	}
+	if redactOpenVPN {
+		managed, err := panelOpenVPN.TransformRedacted(json.RawMessage(xrayConfig.OutboundConfigs))
+		if err != nil {
+			return nil, "", err
+		}
+		xrayConfig.OutboundConfigs = json_util.RawMessage(managed)
+	} else {
+		managed, plan, err := panelOpenVPN.Transform(json.RawMessage(xrayConfig.OutboundConfigs))
+		if err != nil {
+			return nil, "", err
+		}
+		defer func() {
+			if retErr != nil {
+				panelOpenVPN.Release(plan)
+			}
+		}()
+		xrayConfig.OutboundConfigs = json_util.RawMessage(managed)
+		xrayConfig.OpenVPN = plan
 	}
 
 	// Route opted-in local mtproto inbounds through the core's router. Each one
@@ -2035,6 +2198,12 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 
 // GetXrayTrafficWithProcess fetches traffic and returns the exact producing process.
 func (s *XrayService) GetXrayTrafficWithProcess() ([]*xray.Traffic, []*xray.ClientTraffic, *xray.Process, error) {
+	traffic, clientTraffic, process, _, err := s.GetXrayTrafficWithCoverage()
+	return traffic, clientTraffic, process, err
+}
+
+// GetXrayTrafficWithCoverage fetches traffic with producing process and local presence family coverage.
+func (s *XrayService) GetXrayTrafficWithCoverage() ([]*xray.Traffic, []*xray.ClientTraffic, *xray.Process, xray.TrafficCoverage, error) {
 	s.trafficMu.Lock()
 	defer s.trafficMu.Unlock()
 
@@ -2042,7 +2211,7 @@ func (s *XrayService) GetXrayTrafficWithProcess() ([]*xray.Traffic, []*xray.Clie
 	if process == nil || !process.IsRunning() {
 		err := ErrXrayNotRunning
 		logger.Debug("Attempted to fetch Xray traffic, but Xray is not running:", err)
-		return nil, nil, nil, err
+		return nil, nil, nil, xray.TrafficCoverage{}, err
 	}
 	if s.trafficProcess != process {
 		s.trafficAPI.Close()
@@ -2050,26 +2219,26 @@ func (s *XrayService) GetXrayTrafficWithProcess() ([]*xray.Traffic, []*xray.Clie
 		s.trafficProcess = process
 	}
 	if xrayState.isOwnershipUnverified() {
-		return nil, nil, nil, xray.ErrSocketOwnershipUnavailable
+		return nil, nil, nil, xray.TrafficCoverage{}, xray.ErrSocketOwnershipUnavailable
 	}
 	if !s.trafficAPI.IsConnectedFor(process) {
 		if err := s.trafficAPI.InitForProcess(process.GetAPIPort(), process); err != nil {
 			logger.Debug("Failed to initialize Xray API:", err)
-			return nil, nil, nil, err
+			return nil, nil, nil, xray.TrafficCoverage{}, err
 		}
 	}
 
-	traffic, clientTraffic, err := s.trafficAPI.GetTraffic()
+	traffic, clientTraffic, coverage, err := s.trafficAPI.GetTrafficWithCoverage()
 	if err != nil {
 		s.trafficAPI.CloseConn()
 		logger.Debug("Failed to fetch Xray traffic:", err)
-		return nil, nil, nil, err
+		return nil, nil, nil, xray.TrafficCoverage{}, err
 	}
 	// A restarted core can reuse this port between the family RPCs.
 	if currentXrayProcess() != process || process.Retired() {
-		return nil, nil, nil, errors.New("Xray process changed during traffic collection")
+		return nil, nil, nil, xray.TrafficCoverage{}, errors.New("Xray process changed during traffic collection")
 	}
-	return traffic, clientTraffic, process, nil
+	return traffic, clientTraffic, process, coverage, nil
 }
 
 // GetOnlineUsers returns connection-based online users (email + source IPs)
@@ -2342,6 +2511,19 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		origin == XrayOriginInboundMoveCompleted || origin == XrayOriginDatabaseRestore
 	recoveryAllowed := !requiresCutoff
 	pending := xrayState.pendingRecovery()
+	hadPendingRecovery := pending != nil
+	var builtOpenVPN *openvpn.Plan
+	stoppedCore := false
+	defer func() {
+		if builtOpenVPN != nil {
+			panelOpenVPN.Release(builtOpenVPN)
+		}
+		if (stoppedCore || hadPendingRecovery) && xrayState.pendingRecovery() == nil && !xrayState.hasUnreapedChild() {
+			if p := currentXrayProcess(); p == nil || !p.IsRunning() {
+				panelOpenVPN.Apply(nil)
+			}
+		}
+	}()
 	if pending != nil && (!recoveryAllowed || pending.generation != generation || s.IsXrayRunning()) {
 		xrayState.setPendingRecovery(nil)
 		pending = nil
@@ -2372,8 +2554,11 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			}
 		}
 		applySeq = xrayApplySeq.Add(1)
-		xrayConfig, nodeOutbounds, err = s.buildXrayConfig(database.GetDB(), false)
+		xrayConfig, nodeOutbounds, err = s.buildXrayConfig(database.GetDB(), false, false)
 		built = err == nil
+		if built && xrayConfig != nil {
+			builtOpenVPN = xrayConfig.OpenVPN
+		}
 	}
 	recordNodeOutbounds := func() {
 		if built {
@@ -2381,12 +2566,13 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		}
 	}
 	if err != nil {
+		xrayState.setMismatchCause(fmt.Sprintf("config refused: %v", err))
 		if previous != nil && previous.IsRunning() {
-			xrayState.holdBack(fmt.Sprintf("config refused: %v", err))
 			event.NewPID = oldPID
 			if xrayState.hotStateUnconfirmed() || requiresCutoff {
 				exited, stopErr := s.stopAndCheckCoreExit(previous)
 				if exited {
+					stoppedCore = true
 					event.NewPID, event.StopResult = 0, "stopped"
 					xrayState.clearRevocationUpTo(buildRevocationGen)
 				} else {
@@ -2472,15 +2658,16 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		exited, stopErr := s.stopAndCheckCoreExit(process)
 		if !exited {
 			event.Event, event.Reason, event.StopResult = "restart_failed", "stop_failed", "failed"
-			xrayState.holdBack("candidate rejected and the previous Xray process did not stop")
+			xrayState.setMismatchCause("candidate rejected and the previous Xray process did not stop")
 			return errors.Join(err, stopErr)
 		}
 		event.NewPID, event.StopResult = 0, "stopped"
+		stoppedCore = true
 		reason := "candidate rejected; previous Xray handlers could not be kept safely"
 		if !unconfirmed && requiresCutoff {
 			reason = "candidate rejected; a required session cutoff stopped the previous Xray process"
 		}
-		xrayState.holdBack(reason)
+		xrayState.setMismatchCause(reason)
 		if unconfirmed && !requiresCutoff {
 			_, recoveryErr := s.attemptXrayRecovery(&xrayRecoveryCandidate{config: priorConfig, generation: generation}, &event)
 			err = errors.Join(err, recoveryErr)
@@ -2495,7 +2682,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			return nil
 		}
 		const reason = "config refused: Xray rejected the candidate during its config test"
-		xrayState.holdBack(reason)
+		xrayState.setMismatchCause(reason)
 		event.Event, event.Reason = "config_rejected", "core_config_test"
 		return errors.New(reason)
 	}
@@ -2507,7 +2694,11 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		}
 		logger.Debug("It does not need to restart Xray")
 		recordNodeOutbounds()
-		return repairUnavailableTuicRelays(process, xrayConfig)
+		panelOpenVPN.Apply(xrayConfig.OpenVPN)
+		// Matching snapshots refute a stale-config report either way; the
+		// repair below then confirms or re-registers the TUIC cause.
+		xrayState.clearMismatchCause()
+		return repairTuicRelaysRecorded(process, xrayConfig)
 	}
 
 	// Recheck node-local certificate files before either mutating the running
@@ -2515,8 +2706,8 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 	for _, inbound := range xrayConfig.InboundConfigs {
 		if err := validateInboundTLSCertificates(string(inbound.StreamSettings), true); err != nil {
 			refused := fmt.Errorf("inbound on port %d: %w", inbound.Port, err)
+			xrayState.setMismatchCause(refused.Error())
 			if previous != nil && previous.IsRunning() {
-				xrayState.holdBack(refused.Error())
 				event.NewPID = oldPID
 			}
 			event.Event, event.Reason = "config_rejected", "invalid_inbound_tls"
@@ -2539,7 +2730,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			}
 			// The refusal is otherwise invisible: the operator's request
 			// succeeded, so the status page has to carry the stale state.
-			xrayState.holdBack(refused)
+			xrayState.setMismatchCause(refused)
 			event.Event, event.Reason = "config_rejected", "bind_conflict"
 			return refuse(fmt.Errorf("xray %s", refused))
 		}
@@ -2558,7 +2749,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			if err != nil && !failure.uncertain {
 				event.Event, event.Reason = "apply_failed", "hot_apply_failed"
 				if failure.step == "prepare_inbound" {
-					xrayState.holdBack("Xray rejected a candidate inbound during its config build")
+					xrayState.setMismatchCause("Xray rejected a candidate inbound during its config build")
 					event.Event, event.Reason = "config_rejected", "inbound_build"
 				}
 				return refuse(err)
@@ -2592,10 +2783,18 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		invalidateTuicRelayReadiness(xrayConfig)
 		exited, stopErr := s.stopAndCheckCoreExit(process)
 		if !exited {
+			// A stale desired config stays held back on stop failure; an unchanged
+			// config is exactly what runs, so its stop failure drops the mismatch.
+			if configUnchanged {
+				xrayState.clearMismatchCause()
+			} else {
+				xrayState.setMismatchCause(fmt.Sprintf("config apply failed: %v", stopErr))
+			}
 			event.StopResult = "failed"
 			event.Event, event.Reason = "restart_failed", "stop_failed"
 			return stopErr
 		}
+		stoppedCore = true
 		switch {
 		case stopErr == nil:
 			event.StopResult = "stopped"
@@ -2617,7 +2816,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 	if !wasRunning {
 		if err := preflight(); err != nil {
 			if reapedUnconfirmed {
-				xrayState.holdBack("candidate rejected; previous Xray handlers could not be kept safely")
+				xrayState.setMismatchCause("candidate rejected; previous Xray handlers could not be kept safely")
 			}
 			return err
 		}
@@ -2658,7 +2857,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		candidateStartFailed = true
 		if errors.Is(err, xray.ErrSocketOwnershipUnavailable) {
 			event.Reason = "ownership_unverified"
-			xrayState.holdBack("Xray startup unverified: OS socket ownership verification is unavailable")
+			xrayState.setOwnershipCause("Xray startup unverified: OS socket ownership verification is unavailable")
 			return err
 		}
 		if !isManuallyStopped.Load() && xrayState.currentStopSeq() == startStopSeq &&
@@ -2686,10 +2885,11 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		xrayLastCompletedSeq.Store(applySeq)
 	}
 
+	panelOpenVPN.Apply(xrayConfig.OpenVPN)
 	if err := publishTuicRelayReadiness(xrayConfig); err != nil {
 		// Retain the verified core so reconcile repairs the degraded TUIC relay without restarting Xray.
 		event.Event, event.Reason = "apply_failed", "tuic_relay_unready"
-		xrayState.holdBack("Xray started, but a TUIC relay is not ready")
+		xrayState.setTuicCause("Xray started, but a TUIC relay is not ready")
 		s.SetToNeedReconcile()
 		return err
 	}
@@ -2724,7 +2924,7 @@ func (s *XrayService) reapUnreapedChildrenLocked() (reaped, reapedUnconfirmed bo
 		} else {
 			exited, stopErr := s.stopAndCheckCoreExit(stuck)
 			if !exited {
-				xrayState.holdBack("previous Xray process has not exited")
+				xrayState.setUnreapedCause("previous Xray process has not exited")
 				return false, false, stopErr
 			}
 			reapedUnconfirmed = unconfirmed
@@ -2732,18 +2932,21 @@ func (s *XrayService) reapUnreapedChildrenLocked() (reaped, reapedUnconfirmed bo
 	}
 	child := xrayState.launchingProcess()
 	if child == nil {
+		xrayState.clearUnreapedCause()
 		return true, reapedUnconfirmed, nil
 	}
 	if !child.IsRunning() {
 		xrayState.clearLaunching(child)
+		xrayState.clearUnreapedCause()
 		return true, reapedUnconfirmed, nil
 	}
 	exited, stopErr := s.stopAndCheckCoreExit(child)
 	if exited {
 		xrayState.clearLaunching(child)
+		xrayState.clearUnreapedCause()
 		return true, reapedUnconfirmed, nil
 	}
-	xrayState.holdBack("previous failed Xray process has not exited")
+	xrayState.setUnreapedCause("previous failed Xray process has not exited")
 	return false, reapedUnconfirmed, stopErr
 }
 
@@ -2808,7 +3011,7 @@ func (s *XrayService) startAndVerifyCandidate(
 	if candidate.IsRunning() {
 		exited, stopErr := s.stopAndCheckCoreExit(candidate)
 		if !exited {
-			xrayState.holdBack("new Xray process failed startup verification and could not be stopped")
+			xrayState.setUnreapedCause("new Xray process failed startup verification and could not be stopped")
 			return true, "", errors.Join(err, stopErr)
 		}
 	}
@@ -2891,13 +3094,55 @@ func (s *XrayService) restartDropsClients(drops bool) bool {
 	return restart
 }
 
+// recordHotApplyResult folds one hot-apply outcome into the held-back causes.
+// A snapshot behind desired stays an apply failure even after TUIC reconciliation.
+func (s *XrayService) recordHotApplyResult(process *xray.Process, newCfg *xray.Config, failure *hotApplyFailure, outcome hotApplyOutcome, applyErr error) {
+	if applyErr != nil {
+		s.SetToNeedReconcile()
+		active := process.GetConfig().Equals(newCfg)
+		if active {
+			// An active desired snapshot refutes any prior mismatch report.
+			xrayState.clearMismatchCause()
+		}
+		// A deferred or rolled-back relay update keeps the previous relay
+		// serving; a ready snapshot also clears any prior TUIC cause.
+		relayUnavailable := failure != nil && failure.step == "reconcile_tuic" &&
+			len(unavailableTuicRepairs(process.GetConfig())) > 0
+		switch {
+		case failure != nil && failure.step == "reconcile_tuic" && active:
+			if relayUnavailable {
+				xrayState.setTuicCause("Xray config applied, but a TUIC relay is not ready")
+			} else {
+				xrayState.clearTuicCause()
+			}
+		case failure != nil && failure.step == "reconcile_tuic":
+			xrayState.setMismatchCause(fmt.Sprintf("config apply failed: %v", applyErr))
+			if relayUnavailable {
+				xrayState.setTuicCause(xrayTuicRepairFailureReason)
+			} else {
+				xrayState.clearTuicCause()
+			}
+		case failure != nil && failure.step == "repair_tuic_relays":
+			if !active {
+				xrayState.setMismatchCause(fmt.Sprintf("config apply failed: %v", applyErr))
+			}
+			xrayState.registerTuicRepairFailure()
+		case !active:
+			// Only an inactive desired config is a held-back apply; a repair
+			// failure on the already-active config is retried without flip-flop.
+			xrayState.setMismatchCause(fmt.Sprintf("config apply failed: %v", applyErr))
+		}
+	}
+	if outcome == hotApplied {
+		xrayState.clearConfirmedApplyCauses()
+	}
+}
+
 // applyHotConfig reconciles over gRPC while holding the package lock.
 // An uncertain mutation needs a cold transition even when the RPC returned an error.
 func (s *XrayService) applyHotConfig(process *xray.Process, newCfg *xray.Config, failure *hotApplyFailure) (outcome hotApplyOutcome, applyErr error) {
 	defer func() {
-		if applyErr != nil {
-			s.SetToNeedReconcile()
-		}
+		s.recordHotApplyResult(process, newCfg, failure, outcome, applyErr)
 	}()
 	oldCfg := process.GetConfig()
 	diff, ok := xray.ComputeHotDiff(oldCfg, newCfg)
@@ -2910,6 +3155,7 @@ func (s *XrayService) applyHotConfig(process *xray.Process, newCfg *xray.Config,
 			return hotFailed, err
 		}
 		process.SetConfig(newCfg)
+		panelOpenVPN.Apply(newCfg.OpenVPN)
 		persistHotConfig(process)
 		return hotApplied, nil
 	}
@@ -2979,6 +3225,7 @@ func (s *XrayService) applyHotConfig(process *xray.Process, newCfg *xray.Config,
 	}
 	balancerOverrides.reapply(process, &hotAPI, effective)
 	process.SetConfig(effective)
+	panelOpenVPN.Apply(effective.OpenVPN)
 	persistHotConfig(process)
 	if relayErr != nil {
 		*failure = hotApplyFailure{step: "reconcile_tuic", err: relayErr}
@@ -3162,6 +3409,7 @@ func (s *XrayService) StopXrayFrom(origin XrayOrigin) error {
 	xrayState.requestStop()
 	lock.Lock()
 	defer lock.Unlock()
+	defer panelOpenVPN.Close()
 	isManuallyStopped.Store(true)
 	xrayLastCompletedSeq.Store(xrayApplySeq.Add(1))
 	xrayState.setPendingRecovery(nil)
@@ -3181,6 +3429,7 @@ func (s *XrayService) StopXrayFrom(origin XrayOrigin) error {
 			xrayState.clearStopUnconfirmed(stuckStop)
 		}
 		xrayState.clearRevocationUpTo(stopRevGen)
+		xrayState.clearUnreapedCause()
 		return ErrXrayNotRunning
 	}
 	start := time.Now()
@@ -3216,6 +3465,7 @@ func (s *XrayService) StopXrayFrom(origin XrayOrigin) error {
 		(stuckStop != nil && stuckStop.IsRunning())
 	if !stillRunning {
 		xrayState.clearRevocationUpTo(stopRevGen)
+		xrayState.clearUnreapedCause()
 	}
 	pid, exit := primary.LifecycleState()
 	event := xray.LifecycleEvent{

@@ -32,6 +32,7 @@ import AgentBundleModal, { type AgentPairingView } from './AgentBundleModal';
 import AgentRepairModal from './AgentRepairModal';
 import LogModal from '../index/LogModal';
 import type { AgentFormValues, AgentRepairValues } from '@/schemas/node';
+import SharedRoutingModal from './SharedRoutingModal';
 import { setMessageInstance } from '@/utils/messageBus';
 import { HttpUtil, Msg } from '@/utils';
 import type { PanelUpdateInfo } from '../index/PanelUpdateModal';
@@ -118,6 +119,7 @@ export default function NodesPage() {
   const [restartingIds, setRestartingIds] = useState<ReadonlySet<number>>(new Set());
   const restartLocks = useRef(new Set<number>());
   const [mtlsOpen, setMtlsOpen] = useState(false);
+  const [routingOpen, setRoutingOpen] = useState(false);
   const [trustCa, setTrustCa] = useState('');
   const [copyingCa, setCopyingCa] = useState(false);
   const [savingTrustCa, setSavingTrustCa] = useState(false);
@@ -476,6 +478,7 @@ export default function NodesPage() {
                         onAdd={onAdd}
                         onAddAgent={onAddAgent}
                         onMtls={() => setMtlsOpen(true)}
+                        onRouting={() => setRoutingOpen(true)}
                         onEdit={onEdit}
                         onRepair={onRepair}
                         onLogs={onLogs}
@@ -495,6 +498,8 @@ export default function NodesPage() {
             </Spin>
           </Layout.Content>
         </Layout>
+
+        {routingOpen && <SharedRoutingModal nodes={nodes} onClose={() => setRoutingOpen(false)} />}
 
         <NodeFormModal
           open={formOpen}

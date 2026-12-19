@@ -5,7 +5,7 @@ import { CopyOutlined, DownloadOutlined, QrcodeOutlined } from '@ant-design/icon
 
 import { ClipboardManager, FileManager } from '@/utils';
 import { QrPanel } from '@/pages/inbounds/qr';
-import { fitsInQrCode } from '@/lib/xray/inbound-link';
+import { fitsInQrCode } from '@/pages/inbounds/qr/capacity';
 import './ConfigBlock.css';
 
 interface ConfigBlockProps {

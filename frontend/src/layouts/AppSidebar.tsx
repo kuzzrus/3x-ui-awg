@@ -156,7 +156,11 @@ function saveSidebarPinned(pinned: boolean) {
   } catch {}
 }
 
-export default function AppSidebar() {
+export interface AppSidebarProps {
+  confirmLeave?: (action: () => void | Promise<void>) => void;
+}
+
+export default function AppSidebar({ confirmLeave }: AppSidebarProps = {}) {
   const { t } = useTranslation();
   const { mode, isDark, isUltra, cycleTheme: advanceTheme } = useTheme();
   const { open: openCommandPalette } = useCommandPalette();
@@ -307,8 +311,12 @@ export default function AppSidebar() {
 
   const openSubmenu = settingsActive ? '/settings' : xrayActive ? '/xray' : null;
   const [openKeys, setOpenKeys] = useState<string[]>(() => (openSubmenu ? [openSubmenu] : []));
-  if (openSubmenu && !openKeys.includes(openSubmenu)) {
-    setOpenKeys([...openKeys, openSubmenu]);
+  const [prevOpenSubmenu, setPrevOpenSubmenu] = useState(openSubmenu);
+  if (openSubmenu !== prevOpenSubmenu) {
+    setPrevOpenSubmenu(openSubmenu);
+    if (openSubmenu && !openKeys.includes(openSubmenu)) {
+      setOpenKeys([...openKeys, openSubmenu]);
+    }
   }
 
   const toMenuItems = useCallback(
@@ -337,16 +345,23 @@ export default function AppSidebar() {
   );
 
   const openLink = useCallback(
-    async (key: string) => {
+    (key: string) => {
       if (key === LOGOUT_KEY) {
-        endPanelSession();
-        await HttpUtil.post('/logout');
-        window.location.href = window.X_UI_BASE_PATH || '/';
+        const logout = async () => {
+          endPanelSession();
+          await HttpUtil.post('/logout');
+          window.location.href = window.X_UI_BASE_PATH || '/';
+        };
+        if (confirmLeave) {
+          confirmLeave(logout);
+        } else {
+          void logout();
+        }
         return;
       }
       navigate(key);
     },
-    [navigate],
+    [confirmLeave, navigate],
   );
 
   const onMenuClick = useCallback<NonNullable<MenuProps['onClick']>>(
@@ -438,7 +453,9 @@ export default function AppSidebar() {
           mode="inline"
           selectedKeys={[selectedKey]}
           openKeys={railCollapsed ? undefined : openKeys}
-          onOpenChange={(keys) => setOpenKeys(keys as string[])}
+          onOpenChange={(keys) => {
+            if (!railCollapsed) setOpenKeys(keys as string[]);
+          }}
           className="sider-nav"
           items={toMenuItems(navItems)}
           onClick={onMenuClick}
