@@ -265,10 +265,22 @@ func (p *Process) RecordServedUser(tag, protocol string, user map[string]any) {
 	key, ok := userAuthorizationKey(protocol, user)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.servedAdds++
 	p.recordServedEmailLocked(email)
 	if ok {
 		p.noteAuthorizationGrantLocked(tag, email, key)
 	}
+}
+
+// ServedAdds counts the users recorded as added to this core through its API. A restart
+// compares it before and after it replaces the core to learn of a client its config predates.
+func (p *Process) ServedAdds() uint64 {
+	if p == nil {
+		return 0
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.servedAdds
 }
 
 func (p *Process) bumpAuthorizationRevision(users inboundAuthorization, email string) {

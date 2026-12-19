@@ -2552,6 +2552,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 	built := false
 	var applySeq uint64
 	buildEpoch, buildRevocationGen := xrayState.currentBuildState()
+	addsBeforeBuild := previous.ServedAdds()
 	if xrayConfig == nil {
 		if !isForce && !requiresCutoff && !urgentRestartOrigin(origin) &&
 			!xrayState.hotStateUnconfirmed() && !xrayState.hasUnresolvedRevocation(previous) {
@@ -2882,7 +2883,8 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		return err
 	}
 	recordNodeOutbounds()
-	if curEpoch, _ := xrayState.currentBuildState(); curEpoch != buildEpoch {
+	// A client added to the replaced core after this config was built is missing from the new one.
+	if curEpoch, _ := xrayState.currentBuildState(); curEpoch != buildEpoch || previous.ServedAdds() != addsBeforeBuild {
 		s.SetToNeedReconcile()
 	}
 	markSessionDropCovered(preDropGen)
