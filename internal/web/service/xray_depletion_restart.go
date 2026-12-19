@@ -274,6 +274,9 @@ func (s *XrayService) retryRemoteSessionDrop() {
 	}
 }
 
+// afterDepletionConfigBuilt is an optional test hook invoked once a cutoff restart has built its config.
+var afterDepletionConfigBuilt atomic.Pointer[func()]
+
 func (s *XrayService) dropDepletedSessionsLocked(ctx context.Context, previous *xray.Process, emails []string, requireInactive bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -292,11 +295,15 @@ func (s *XrayService) dropDepletedSessionsLocked(ctx context.Context, previous *
 		return err
 	}
 	defer adGuardAssets.Release(1)
+	addsBeforeBuild := previous.ServedAdds()
 	cfg, err := s.getXrayConfig(database.GetDB().WithContext(ctx), false)
 	if err != nil {
 		return err
 	}
 	defer panelOpenVPN.Release(cfg.OpenVPN)
+	if hook := afterDepletionConfigBuilt.Load(); hook != nil && *hook != nil {
+		(*hook)()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -318,6 +325,10 @@ func (s *XrayService) dropDepletedSessionsLocked(ctx context.Context, previous *
 	// Once replacement begins, finish safely even if the HTTP client disconnects.
 	if err := s.restartXrayFromLocked(false, XrayOriginClientDepletion, "", true, preDropGen, cfg); err != nil {
 		return err
+	}
+	// The restart counts from after this build, so a client added since the count above is left to a reconcile.
+	if previous.ServedAdds() != addsBeforeBuild {
+		s.SetToNeedReconcile()
 	}
 	return remaining
 }

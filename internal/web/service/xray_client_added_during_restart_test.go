@@ -86,11 +86,12 @@ func pausingConfigTestCore(t *testing.T, gate string) string {
 }
 
 type replacedCoreFixture struct {
-	gate    string
-	inbound *model.Inbound
-	api     *addCountingCoreAPI
-	before  *xray.Process
-	service *XrayService
+	gate     string
+	inbound  *model.Inbound
+	existing model.Client
+	api      *addCountingCoreAPI
+	before   *xray.Process
+	service  *XrayService
 }
 
 // startReplacedCoreFixture runs a core with one client on a local inbound, with the panel's
@@ -120,15 +121,15 @@ func startReplacedCoreFixture(t *testing.T) *replacedCoreFixture {
 		t.Fatal(err)
 	}
 
-	existing := model.Client{Email: "existing@test", Enable: true, ID: "00000000-0000-4000-8000-000000000001"}
+	fx.existing = model.Client{Email: "existing@test", Enable: true, ID: "00000000-0000-4000-8000-000000000001"}
 	fx.inbound = &model.Inbound{
 		UserId: 1, Tag: "replaced-core", Port: freeLoopbackPort(t), Enable: true, Protocol: model.VLESS,
-		Settings: clientsSettings(t, []model.Client{existing}), StreamSettings: `{"network":"tcp"}`,
+		Settings: clientsSettings(t, []model.Client{fx.existing}), StreamSettings: `{"network":"tcp"}`,
 	}
 	if err := database.GetDB().Create(fx.inbound).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := (&ClientService{}).SyncInbound(nil, fx.inbound.Id, []model.Client{existing}); err != nil {
+	if err := (&ClientService{}).SyncInbound(nil, fx.inbound.Id, []model.Client{fx.existing}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -213,5 +214,46 @@ func TestRestartWithoutAClientAddedMeanwhileLeavesNoReconcile(t *testing.T) {
 
 	if isNeedXrayReconcile.Load() {
 		t.Fatal("a restart that overlapped no client change asked for a reconcile")
+	}
+}
+
+// A cutoff restart builds its config before the restart counts the core's additions, so a client
+// created in between is missed unless the count was taken before that build.
+func TestClientCreatedWhileACutoffBuildsItsConfigReachesTheNewCore(t *testing.T) {
+	fx := startReplacedCoreFixture(t)
+	disabled := fx.existing
+	disabled.Enable = false
+	if err := database.GetDB().Model(fx.inbound).Update("settings", clientsSettings(t, []model.Client{disabled})).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := (&ClientService{}).SyncInbound(nil, fx.inbound.Id, []model.Client{disabled}); err != nil {
+		t.Fatal(err)
+	}
+
+	late := model.Client{Email: "late@test", Enable: true, ID: "00000000-0000-4000-8000-000000000002"}
+	created := false
+	hook := func() {
+		needRestart, err := (&ClientService{}).Create(&InboundService{}, &ClientCreatePayload{Client: late, InboundIds: []int{fx.inbound.Id}})
+		if err != nil || needRestart || fx.api.added(late.Email) != 1 {
+			t.Errorf("the add did not reach the running core: error=%v needRestart=%t AddUser calls=%d", err, needRestart, fx.api.added(late.Email))
+		}
+		created = true
+	}
+	afterDepletionConfigBuilt.Store(&hook)
+	t.Cleanup(func() { afterDepletionConfigBuilt.Store(nil) })
+
+	if err := fx.service.DropDepletedSessions([]string{fx.existing.Email}); err != nil {
+		t.Fatal(err)
+	}
+	if !created {
+		t.Fatal("the cutoff did not build a config")
+	}
+	if after := XrayProcess(); after == fx.before || after == nil || !after.IsRunning() || fx.before.IsRunning() {
+		t.Fatal("the cutoff did not replace the core")
+	}
+
+	fx.service.ApplyPendingRestart()
+	if got := fx.api.added(late.Email); got < 2 {
+		t.Fatalf("the core that the cutoff started never received the client created while its config was built: AddUser calls=%d", got)
 	}
 }
