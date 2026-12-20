@@ -625,8 +625,8 @@ func freePort(t testing.TB) int {
 	return freePorts(t, 1)[0]
 }
 
-// freeUDPPort asks the OS for a free loopback UDP port: a fixed one sits in the
-// Linux ephemeral range, where any concurrent :0 socket can already hold it.
+// freeUDPPort reserves a loopback UDP port for the whole test. testport picks it below the range
+// the kernel hands out to :0 sockets, so a concurrent one cannot already hold it.
 func freeUDPPort(tb testing.TB) int {
 	tb.Helper()
 	return testport.UDP(tb)

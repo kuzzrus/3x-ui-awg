@@ -11,10 +11,10 @@ import (
 	"testing"
 )
 
-// The kernel gives any socket that asks for a port one from its own range (32768 and up on Linux), a connection's source port
-// too. A port taken from there can be somebody else's by the time a fixture binds it, so the ports reserved here lie below.
+// Any socket may take a port from the kernel's own range (32768 and up on Linux), a connection's source port too, before a fixture
+// binds it, so the ports reserved here lie below it, and above the ones the node end-to-end harness counts through from 20000.
 const (
-	lowestPort  = 20000
+	lowestPort  = 25000
 	highestPort = 29999
 	quietTries  = 100
 )
