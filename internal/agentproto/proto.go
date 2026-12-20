@@ -30,6 +30,8 @@ const (
 	// PathDecoySite stores the zip of a site that a decoy of mode upload serves (PUT), named by its SHA-256 in the query.
 	PathDecoySite        = "/v1/decoy/site"
 	QueryDecoySiteSha256 = "sha256"
+	// PathAdGuardLogin sets the account the AdGuard Home of the node's decoy takes (PUT). The agent keeps only a hash of the password.
+	PathAdGuardLogin = "/v1/adguard/login"
 
 	// QueryRestartOnUserRemoval is the PathConfig query flag (a bool) that makes
 	// the agent restart the core instead of dropping a removed client's credential.
@@ -60,6 +62,8 @@ const (
 	MaxSidecarsBytes = 4 << 10
 	// MaxDecoyBytes caps a PathDecoy body, which is a handful of short fields.
 	MaxDecoyBytes = 16 << 10
+	// MaxAdGuardLoginBytes caps a PathAdGuardLogin body: a name of at most 64 characters and a password of at most 128.
+	MaxAdGuardLoginBytes = 4 << 10
 	// MaxDecoySiteBytes caps the zip of a decoy site, the bound the archive reader puts on one too.
 	MaxDecoySiteBytes = 64 << 20
 

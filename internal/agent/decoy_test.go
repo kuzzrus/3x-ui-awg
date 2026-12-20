@@ -132,6 +132,7 @@ type decoyFixture struct {
 	helpers     *fakeHelpers
 	adguardPort int
 	adguardErr  error
+	adguardUser string // the account name AdGuard Home has, none while it has no account
 	host        *decoyHost
 	clock       time.Time
 }
@@ -150,6 +151,12 @@ func newDecoyFixture(t *testing.T) *decoyFixture {
 func (f *decoyFixture) hostOn(state *State) *decoyHost {
 	host := newDecoyHost(state, f.runner, f.helpers, "node-seed", "/state/decoy-certs")
 	host.adguardPort = func() (int, error) { return f.adguardPort, f.adguardErr }
+	host.adguardUser = func() (string, error) {
+		if f.adguardUser == "" {
+			return "", errors.New("AdGuard Home has no account")
+		}
+		return f.adguardUser, nil
+	}
 	host.now = func() time.Time { return f.clock }
 	return host
 }
@@ -229,6 +236,28 @@ func TestDecoyHostRunsAdGuardHomeAndServesItsPage(t *testing.T) {
 	}
 	if got := f.host.State(); got.State != agentproto.DecoyStateRunning || got.Message != "" {
 		t.Fatalf("state = %+v, want running", got)
+	}
+}
+
+// The name that signs in to AdGuard Home goes to the master with the state of the decoy once the account is there,
+// and the state of a decoy of any other mode leaves it out.
+func TestDecoyHostNamesTheAccountOfAdGuardHome(t *testing.T) {
+	f := newDecoyFixture(t)
+	f.adguardUser = "alice"
+
+	f.set(page("parked"))
+	if got := f.host.State().AdGuardUser; got != "" {
+		t.Fatalf("a decoy of a page names the account %q of AdGuard Home", got)
+	}
+
+	f.set(adguardDecoy())
+	if got := f.host.State().AdGuardUser; got != "alice" {
+		t.Fatalf("account = %q, want the name AdGuard Home takes", got)
+	}
+
+	f.adguardUser = ""
+	if got := f.host.State().AdGuardUser; got != "" {
+		t.Fatalf("account = %q while AdGuard Home has none, want none", got)
 	}
 }
 

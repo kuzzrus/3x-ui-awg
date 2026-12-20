@@ -6267,8 +6267,12 @@
         "type": "object"
       },
       "NodeDecoyState": {
-        "description": "NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting,\nrunning or failed, and where its certificate stood.",
+        "description": "NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting, running or\nfailed, where its certificate stood, and the name that signs in to its AdGuard Home once that is installed.",
         "properties": {
+          "adguardUser": {
+            "example": "admin",
+            "type": "string"
+          },
           "cert": {
             "example": "obtained",
             "type": "string"
@@ -6287,6 +6291,7 @@
           }
         },
         "required": [
+          "adguardUser",
           "cert",
           "certNotAfter",
           "message",
@@ -18835,6 +18840,7 @@
                         "template": "maintenance"
                       },
                       "decoyState": {
+                        "adguardUser": "admin",
                         "cert": "obtained",
                         "certNotAfter": 1800000000,
                         "message": "",
@@ -19292,6 +19298,7 @@
                       "template": "maintenance"
                     },
                     "decoyState": {
+                      "adguardUser": "admin",
                       "cert": "obtained",
                       "certNotAfter": 1800000000,
                       "message": "",
@@ -19485,6 +19492,7 @@
                       "template": "maintenance"
                     },
                     "decoyState": {
+                      "adguardUser": "admin",
                       "cert": "obtained",
                       "certNotAfter": 1800000000,
                       "message": "",
@@ -20278,6 +20286,79 @@
                     "2026/10/10 12:00:02 INFO - XRAY: Xray started",
                     "2026/10/10 12:00:01 INFO - agent: serving the master on [::]:8443"
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/panel/api/nodes/adguardLogin/{id}": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Set the account that signs in to the AdGuard Home an agent node runs for its decoy. The agent restarts AdGuard Home and keeps only a hash of the password, and the panel keeps none, so the caller has to save it. A node whose AdGuard Home is not installed yet is refused, and an agent from before the endpoint is reported as too old.",
+        "operationId": "post_panel_api_nodes_adguardLogin_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Agent node ID.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "user": {
+                    "type": "string",
+                    "description": "The login, at most 64 characters, with no control characters and no space at either end."
+                  },
+                  "password": {
+                    "type": "string",
+                    "description": "The password, from 8 to 128 characters."
+                  }
+                },
+                "required": [
+                  "user",
+                  "password"
+                ]
+              },
+              "example": {
+                "user": "admin",
+                "password": "a-long-password"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "obj": {}
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "msg": "AdGuard Home login"
                 }
               }
             }
@@ -27302,6 +27383,7 @@
                     "template": "maintenance"
                   },
                   "decoyState": {
+                    "adguardUser": "admin",
                     "cert": "obtained",
                     "certNotAfter": 1800000000,
                     "message": "",

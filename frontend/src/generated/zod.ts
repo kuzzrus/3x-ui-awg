@@ -1555,6 +1555,7 @@ export const NodeDecoyFormSchema = z.object({
 export type NodeDecoyForm = z.infer<typeof NodeDecoyFormSchema>;
 
 export const NodeDecoyStateSchema = z.object({
+  adguardUser: z.string(),
   cert: z.string(),
   certNotAfter: z.number().int(),
   message: z.string(),

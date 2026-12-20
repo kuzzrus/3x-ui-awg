@@ -6241,8 +6241,12 @@ export const SCHEMAS: Record<string, unknown> = {
     "type": "object"
   },
   "NodeDecoyState": {
-    "description": "NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting,\nrunning or failed, and where its certificate stood.",
+    "description": "NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting, running or\nfailed, where its certificate stood, and the name that signs in to its AdGuard Home once that is installed.",
     "properties": {
+      "adguardUser": {
+        "example": "admin",
+        "type": "string"
+      },
       "cert": {
         "example": "obtained",
         "type": "string"
@@ -6261,6 +6265,7 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
+      "adguardUser",
       "cert",
       "certNotAfter",
       "message",

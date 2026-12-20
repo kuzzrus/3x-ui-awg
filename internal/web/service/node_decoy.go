@@ -9,7 +9,11 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
-const maxDecoyStateLen = 32
+const (
+	maxDecoyStateLen = 32
+	// maxAdGuardUserLen is the longest name the panel lets an AdGuard Home account have.
+	maxAdGuardUserLen = 64
+)
 
 // NodeDecoyForm is the decoy of an agent node as a request carries it, one flat field each, since the
 // pages post forms. No mode is no decoy.
@@ -92,5 +96,6 @@ func decoyStateFrom(state agentproto.DecoyState) model.NodeDecoyState {
 		Cert:         clipRunes(state.Cert, maxDecoyStateLen),
 		CertNotAfter: state.CertNotAfter,
 		Message:      clipRunes(state.Message, maxSidecarMessageLen),
+		AdGuardUser:  clipRunes(state.AdGuardUser, maxAdGuardUserLen),
 	}
 }

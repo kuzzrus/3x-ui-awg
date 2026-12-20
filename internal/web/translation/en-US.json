@@ -1591,6 +1591,7 @@
         "updateResult": "Update triggered on {ok} node(s), {failed} failed",
         "updateNoneEligible": "Select at least one online, enabled node",
         "logs": "Load the log of the node",
+        "adguardLogin": "AdGuard Home login",
         "restartXray": "Restart Xray",
         "saveMtls": "Save node mTLS",
         "reloadMtls": "Reload master mTLS credential",
@@ -1729,6 +1730,20 @@
         },
         "decoyCertUntil": "The certificate is good until {date}",
         "decoyTarget": "Fallback target: {target} for {domain}",
+        "adguard": {
+          "title": "AdGuard Home login",
+          "lead": "The AdGuard Home admin page is open to the internet on the domain of the decoy, so choose a strong password. The panel does not keep it: a new password shows only right after it is set.",
+          "current": "Signs in now",
+          "notInstalled": "The node reports no AdGuard Home login yet: either AdGuard Home is still being installed, or the agent is too old to report it and to take a new one, so update it.",
+          "user": "Login",
+          "password": "New password, 8 characters or more",
+          "generate": "Generate",
+          "apply": "Change login",
+          "applied": "The login is changed. Save the password: the panel will not show it again.",
+          "doh": "DNS-over-HTTPS",
+          "reach": "The page and DoH open on this domain once the fallback of the REALITY inbound of this node points at 127.0.0.1:{port}.",
+          "shownPassword": "Password"
+        },
         "sidecarDescriptions": {
           "tor": "Tor, a SOCKS proxy on 127.0.0.1:19050 of the server",
           "psiphon": "Psiphon, a SOCKS proxy on 127.0.0.1:19060 of the server (x86-64 servers only)"

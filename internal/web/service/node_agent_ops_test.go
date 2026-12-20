@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,9 @@ type opsAgent struct {
 	restartFail string // answers the restart with a 409 and this reason
 	logQueries  []string
 	restarts    int
+	// The login of AdGuard Home: how it answers (0 is a 200) and what it was asked to set.
+	adguardStatus int
+	adguardLogins []agentproto.AdGuardLogin
 }
 
 func newOpsAgent(t *testing.T) *opsAgent {
@@ -83,6 +87,19 @@ func (a *opsAgent) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		a.restarts++
 		_ = json.NewEncoder(w).Encode(agentproto.ConfigResponse{Revision: "r", Applied: agentproto.AppliedRestart, XrayState: agentproto.XrayStateRunning})
+	case "PUT " + agentproto.PathAdGuardLogin:
+		var login agentproto.AdGuardLogin
+		_ = json.NewDecoder(r.Body).Decode(&login)
+		a.adguardLogins = append(a.adguardLogins, login)
+		switch a.adguardStatus {
+		case 0:
+			_ = json.NewEncoder(w).Encode(agentproto.AdGuardLoginAnswer{User: login.User})
+		case http.StatusConflict:
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(agentproto.ErrorBody{Error: "AdGuard Home is not installed"})
+		default:
+			http.NotFound(w, r)
+		}
 	default:
 		http.NotFound(w, r)
 	}
@@ -131,6 +148,85 @@ func TestAgentLogsSaysWhenTheAgentIsTooOldToServeThem(t *testing.T) {
 
 	if _, err := (&NodeService{}).AgentLogs(a.nodeID, 20, "info"); err == nil || !strings.Contains(err.Error(), "too old to serve its log") {
 		t.Fatalf("error = %v, want the agent said to be too old, not a rejected secret", err)
+	}
+}
+
+func (a *opsAgent) logins() []agentproto.AdGuardLogin {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.adguardLogins)
+}
+
+func TestSetAgentAdGuardLoginSendsTheAccountToTheAgent(t *testing.T) {
+	a := newOpsAgent(t)
+
+	if err := (&NodeService{}).SetAgentAdGuardLogin(a.nodeID, "alice", "correct horse battery"); err != nil {
+		t.Fatalf("SetAgentAdGuardLogin: %v", err)
+	}
+	want := []agentproto.AdGuardLogin{{User: "alice", Password: "correct horse battery"}}
+	if got := a.logins(); !slices.Equal(got, want) {
+		t.Fatalf("the agent was asked for %+v, want %+v", got, want)
+	}
+}
+
+// What the agent would refuse is refused here, so the password does not travel for nothing, and no refusal repeats it.
+func TestSetAgentAdGuardLoginRefusesWhatTheAgentWouldNotTake(t *testing.T) {
+	a := newOpsAgent(t)
+
+	tests := map[string][2]string{
+		"no name":                        {"", "correct horse battery"},
+		"a name with a space at its end": {"alice ", "correct horse battery"},
+		"a password that is too short":   {"alice", "abc1234"},
+		"a password that is too long":    {"alice", strings.Repeat("p", 129)},
+	}
+	for name, login := range tests {
+		err := (&NodeService{}).SetAgentAdGuardLogin(a.nodeID, login[0], login[1])
+		if err == nil {
+			t.Fatalf("%s: the login was taken", name)
+		}
+		if strings.Contains(err.Error(), login[1]) {
+			t.Fatalf("%s: the refusal repeats the password: %v", name, err)
+		}
+	}
+	if got := a.logins(); len(got) != 0 {
+		t.Fatalf("the agent was sent %d logins that it would refuse", len(got))
+	}
+}
+
+func TestSetAgentAdGuardLoginRefusesWhatIsNoAgent(t *testing.T) {
+	setupSettingTestDB(t)
+	node := &model.Node{Name: "panel", Scheme: "https", Address: "192.0.2.9", Port: 2053, BasePath: "/", Enable: true}
+	if err := database.GetDB().Create(node).Error; err != nil {
+		t.Fatal(err)
+	}
+	prev := runtime.GetManager()
+	runtime.SetManager(runtime.NewManager(runtime.LocalDeps{APIPort: func() int { return 0 }, SetNeedRestart: func() {}}))
+	t.Cleanup(func() { runtime.SetManager(prev) })
+
+	if err := (&NodeService{}).SetAgentAdGuardLogin(node.Id, "alice", "correct horse battery"); err == nil || !strings.Contains(err.Error(), "only an agent node") {
+		t.Fatalf("error = %v, want a panel node refused", err)
+	}
+	if err := (&NodeService{}).SetAgentAdGuardLogin(node.Id+99, "alice", "correct horse battery"); err == nil {
+		t.Fatal("a node that does not exist was given a login")
+	}
+}
+
+func TestSetAgentAdGuardLoginSaysWhenTheAgentIsTooOldForIt(t *testing.T) {
+	a := newOpsAgent(t)
+	a.adguardStatus = http.StatusNotFound
+
+	if err := (&NodeService{}).SetAgentAdGuardLogin(a.nodeID, "alice", "correct horse battery"); err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("error = %v, want the agent said to be too old, not a rejected secret", err)
+	}
+}
+
+func TestSetAgentAdGuardLoginSaysWhenAdGuardHomeIsNotThereYet(t *testing.T) {
+	a := newOpsAgent(t)
+	a.adguardStatus = http.StatusConflict
+
+	err := (&NodeService{}).SetAgentAdGuardLogin(a.nodeID, "alice", "correct horse battery")
+	if err == nil || !strings.Contains(err.Error(), "not installed") || strings.Contains(err.Error(), "correct horse battery") {
+		t.Fatalf("error = %v, want AdGuard Home said not to be installed, without the password", err)
 	}
 }
 

@@ -117,6 +117,23 @@ export function useNodeMutations() {
     },
   });
 
+  // The agent restarts AdGuard Home to take the new account, which the call waits for.
+  const adguardLoginMut = useMutation({
+    mutationFn: ({ id, user, password }: { id: number; user: string; password: string }) =>
+      HttpUtil.post(
+        `/panel/api/nodes/adguardLogin/${id}`,
+        { user, password },
+        {
+          silentSuccess: true,
+          timeout: 30000,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    onSuccess: (msg) => {
+      if (msg?.success) invalidate();
+    },
+  });
+
   const removeMut = useMutation({
     mutationFn: (id: number) => HttpUtil.post(`/panel/api/nodes/del/${id}`),
     onSuccess: (msg) => {
@@ -180,6 +197,8 @@ export function useNodeMutations() {
     update: (id: number, payload: Partial<NodeRecord>) => updateMut.mutateAsync({ id, payload }),
     remove: (id: number) => removeMut.mutateAsync(id),
     restartXray: (id: number) => restartXrayMut.mutateAsync(id),
+    adguardLogin: (id: number, user: string, password: string) =>
+      adguardLoginMut.mutateAsync({ id, user, password }),
     setEnable: (id: number, enable: boolean) => setEnableMut.mutateAsync({ id, enable }),
     probe: (id: number) => probeMut.mutateAsync(id),
     restart: (id: number, target: 'xray' | 'panel') => restartMut.mutateAsync({ id, target }),

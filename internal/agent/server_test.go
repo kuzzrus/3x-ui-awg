@@ -7,16 +7,20 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/adguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 )
@@ -332,5 +336,130 @@ func TestServerIsUnreachableWithAnotherAgentsSecret(t *testing.T) {
 	if resp, err := client.Get(s.url + agentproto.PathStatus); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("the handshake succeeded for a client that derived another server name")
+	}
+}
+
+// loginSetter stands in for the manager of AdGuard Home and keeps the accounts it was asked to set.
+type loginSetter struct {
+	mu    sync.Mutex
+	err   error
+	calls []agentproto.AdGuardLogin
+}
+
+func (l *loginSetter) set(user, password string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, agentproto.AdGuardLogin{User: user, Password: password})
+	return l.err
+}
+
+func (l *loginSetter) fail(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.err = err
+}
+
+func (l *loginSetter) asked() []agentproto.AdGuardLogin {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.calls)
+}
+
+func loginBody(t *testing.T, user, password string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(agentproto.AdGuardLogin{User: user, Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestServerSetsTheLoginOfAdGuardHome(t *testing.T) {
+	s := newServerFixture(t)
+	setter := &loginSetter{}
+	s.server.adguardLogin = setter.set
+
+	got := decode[agentproto.AdGuardLoginAnswer](t, s.authed(http.MethodPut, agentproto.PathAdGuardLogin, loginBody(t, "alice", "correct horse battery")), http.StatusOK)
+	if got.User != "alice" {
+		t.Fatalf("answer = %+v, want the name that signs in now", got)
+	}
+	want := []agentproto.AdGuardLogin{{User: "alice", Password: "correct horse battery"}}
+	if asked := setter.asked(); !slices.Equal(asked, want) {
+		t.Fatalf("AdGuard Home was asked for %+v, want %+v", asked, want)
+	}
+}
+
+// The answer to a login it will not take names the rule, and never repeats the password the master sent.
+func TestServerRefusesALoginAdGuardHomeWouldNotTake(t *testing.T) {
+	s := newServerFixture(t)
+	setter := &loginSetter{}
+	s.server.adguardLogin = setter.set
+
+	tests := []struct {
+		name     string
+		body     []byte
+		password string
+	}{
+		{"not a JSON object", []byte("user=alice&password=correct-horse"), "correct-horse"},
+		{"a body past the cap", bytes.Repeat([]byte(" "), agentproto.MaxAdGuardLoginBytes+1), ""},
+		{"no name", loginBody(t, "", "correct-horse"), "correct-horse"},
+		{"a name with a space at its end", loginBody(t, "alice ", "correct-horse"), "correct-horse"},
+		{"a name with a line break", loginBody(t, "ali\nce", "correct-horse"), "correct-horse"},
+		{"a name that is too long", loginBody(t, strings.Repeat("a", 65), "correct-horse"), "correct-horse"},
+		{"a password that is too short", loginBody(t, "alice", "abc1234"), "abc1234"},
+		{"a password that is too long", loginBody(t, "alice", strings.Repeat("p", 129)), strings.Repeat("p", 129)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := s.authed(http.MethodPut, agentproto.PathAdGuardLogin, tt.body)
+			if r.status != http.StatusBadRequest {
+				t.Fatalf("status = %d (%s), want 400", r.status, r.body)
+			}
+			if tt.password != "" && strings.Contains(r.body, tt.password) {
+				t.Fatalf("the refusal repeats the password: %s", r.body)
+			}
+		})
+	}
+	if asked := setter.asked(); len(asked) != 0 {
+		t.Fatalf("AdGuard Home was asked %d times to take a login it would not", len(asked))
+	}
+}
+
+func TestServerSaysWhyAdGuardHomeWillNotTakeALogin(t *testing.T) {
+	s := newServerFixture(t)
+	setter := &loginSetter{}
+	s.server.adguardLogin = setter.set
+	body := loginBody(t, "alice", "correct horse battery")
+
+	setter.fail(fmt.Errorf("set the account: %w", adguard.ErrNotInstalled))
+	if r := s.authed(http.MethodPut, agentproto.PathAdGuardLogin, body); r.status != http.StatusConflict || !strings.Contains(r.body, "not installed") {
+		t.Fatalf("AdGuard Home that is not installed = %d %s, want 409 saying so", r.status, r.body)
+	}
+	setter.fail(errors.New("cannot write the config: permission denied"))
+	r := s.authed(http.MethodPut, agentproto.PathAdGuardLogin, body)
+	if r.status != http.StatusInternalServerError || !strings.Contains(r.body, "permission denied") || strings.Contains(r.body, "correct horse battery") {
+		t.Fatalf("AdGuard Home that failed = %d %s, want 500 with the reason and without the password", r.status, r.body)
+	}
+}
+
+func TestServerLeavesTheLoginOfAdGuardHomeToTheMaster(t *testing.T) {
+	s := newServerFixture(t)
+	setter := &loginSetter{}
+	s.server.adguardLogin = setter.set
+	body := loginBody(t, "alice", "correct horse battery")
+
+	want := reply{status: http.StatusNotFound, contentType: "text/plain; charset=utf-8", body: "404 page not found\n"}
+	got := map[string]reply{
+		"no secret":    s.do(http.MethodPut, agentproto.PathAdGuardLogin, body, ""),
+		"wrong secret": s.do(http.MethodPut, agentproto.PathAdGuardLogin, body, "Bearer "+strings.Repeat("A", 43)),
+		"wrong method": s.authed(http.MethodGet, agentproto.PathAdGuardLogin, nil),
+	}
+	for name, r := range got {
+		if r != want {
+			t.Fatalf("%s = %+v, want the bare 404", name, r)
+		}
+	}
+	if asked := setter.asked(); len(asked) != 0 {
+		t.Fatalf("AdGuard Home was asked %d times by a caller without the secret", len(asked))
 	}
 }

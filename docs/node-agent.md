@@ -107,6 +107,7 @@ HTTP status codes (no `{success,msg,obj}` envelope).
 | `PUT /v1/decoy`              | Body `{mode, template, proxyUrl, site, domain, cert, email, certFile, keyFile, port}`: the decoy the agent serves, which replaces the one it had (no mode stops it). Answers at once, before the listener is up, with `{revision, spec, state}`; 400 for a decoy it cannot serve, which includes a `site` it does not hold. See [Decoy site](#decoy-site).                                                                                                                                                                                                                                                                                 |
 | `PUT /v1/decoy/site?sha256=` | Stores the zip of a decoy site. The body is the zip as it is, and `sha256` is its digest, which names the site from then on. The agent hashes what it read and refuses (400) a body that does not match, one that is empty or no zip, and a zip that is not a site (the checks of the panel's own decoy upload: at most 2000 files, paths that stay inside, an `index.html` at the root or inside one folder), and refuses (413) more than 64 MiB. It unpacks the zip into a folder of its own, so the site that is served is never touched, and leaves a site it holds as it is. Answers `{sha256, size}`. See [Decoy site](#decoy-site). |
 | `GET /v1/logs?count=&level=` | The newest lines of the agent's own log, newest first, which holds what its core printed too. `count` is at most 1000 (100 by default), `level` is `debug`, `info`, `notice`, `warning` or `error` (`err` too, as the panel's own log dialog says it).                                                                                                                                                                                                                                                                                                                                                                                     |
+| `PUT /v1/adguard/login`      | Body `{user, password}`: the account of the AdGuard Home that the decoy runs, by the rules its own page keeps (a name of at most 64 characters, a password of 8 to 128). The agent stops AdGuard Home, rewrites its account with a hash of the password and starts it again. Answers `{user}`; 400 for an account it refuses and 409 while AdGuard Home is not installed. The password is in no answer and no log line. See [Decoy site](#decoy-site).                                                                                                                                                                                     |
 
 Any other path, wrong method, or failed auth answers the same bare 404, so a response
 never says which part of the request was wrong. It does not hide that an HTTPS server
@@ -227,8 +228,9 @@ keeps: one for its page, which the decoy serves at the root of the domain, and o
 could belong to another service of the server by then, and the decoy would show that to a visitor. A port that
 something has come to hold since is chosen again, with the other, at the next start. It is a
 helper program that the decoy asks for and the master does not list, so it appears in no list of the node and
-stops when the decoy is another or none. The account of AdGuard Home gets a password that nobody is given,
-since nobody is to sign in to a decoy, and its own login page is what a visitor who tries finds. The
+stops when the decoy is another or none. The account of AdGuard Home starts with a password that nobody is given, and its own
+login page is what a visitor who tries finds. The master sets another with `PUT /v1/adguard/login`; the agent keeps only a hash of it
+and tells the name of the account, never the password, as `adguardUser` in the state of the decoy. The
 listener is not started until AdGuard Home runs and is stopped when it does not, for the same reason, and
 while it installs, which takes a few minutes, the state of the decoy is `starting` and says what it waits
 for; if AdGuard Home cannot be installed it is `failed`, with the reason.
@@ -581,7 +583,8 @@ says so; a tag or archive given explicitly is never swapped.
 11. **Helper programs**. Done: the Tor client of an agent node, set with `PUT /v1/sidecars`.
 12. **Psiphon**. Done: the second helper program, beside Tor.
 13. **Decoy site**. Done: a decoy page, a proxy, AdGuard Home or a static site of your own on an agent node, set with `PUT /v1/decoy`; the zip of a site is sent with `PUT /v1/decoy/site`.
-14. **AdGuard Home as a decoy**. Done: a mode of the decoy, which the agent installs and runs for it.
+14. **AdGuard Home as a decoy**. Done: a mode of the decoy, which the agent installs and runs for it, with a login the panel sets
+    through `PUT /v1/adguard/login`.
 15. **Pull mode**. Done: an agent that dials the master on the port the panel's reverse proxy serves (443 behind
     a REALITY fallback), so a node needs no port of its own besides its core's.
 16. **Nodes in a subscription balancer**. Done: a balancer holds nodes beside inbounds, and a node stands for

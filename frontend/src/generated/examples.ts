@@ -1574,6 +1574,7 @@ export const EXAMPLES: Record<string, unknown> = {
       "template": "maintenance"
     },
     "decoyState": {
+      "adguardUser": "admin",
       "cert": "obtained",
       "certNotAfter": 1800000000,
       "message": "",
@@ -1677,6 +1678,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "decoyTemplate": "maintenance"
   },
   "NodeDecoyState": {
+    "adguardUser": "admin",
     "cert": "obtained",
     "certNotAfter": 1800000000,
     "message": "",
@@ -1884,6 +1886,7 @@ export const EXAMPLES: Record<string, unknown> = {
       "template": "maintenance"
     },
     "decoyState": {
+      "adguardUser": "admin",
       "cert": "obtained",
       "certNotAfter": 1800000000,
       "message": "",

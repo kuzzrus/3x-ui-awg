@@ -61,11 +61,12 @@ type decoyHost struct {
 	state       *State
 	runner      decoyRunner
 	helpers     helperPrograms
-	adguardPort func() (int, error) // adguard.WebPort unless a test sets it
-	seed        string              // makes the page of this node unlike that of another
-	storage     string              // where the certificates are kept
-	sites       string              // where the sites of mode upload are kept
-	siteMu      sync.Mutex          // one site is unpacked at a time
+	adguardPort func() (int, error)    // adguard.WebPort unless a test sets it
+	adguardUser func() (string, error) // adguard.CurrentUser unless a test sets it
+	seed        string                 // makes the page of this node unlike that of another
+	storage     string                 // where the certificates are kept
+	sites       string                 // where the sites of mode upload are kept
+	siteMu      sync.Mutex             // one site is unpacked at a time
 	now         func() time.Time
 	wake        chan struct{}
 	// privateProxy lets the proxied site be on a private address, which only a test with a site of its own on the loopback wants.
@@ -81,7 +82,7 @@ type decoyHost struct {
 
 func newDecoyHost(state *State, runner decoyRunner, helpers helperPrograms, seed, storage string) *decoyHost {
 	h := &decoyHost{
-		state: state, runner: runner, helpers: helpers, adguardPort: adguard.WebPort,
+		state: state, runner: runner, helpers: helpers, adguardPort: adguard.WebPort, adguardUser: adguard.CurrentUser,
 		seed: seed, storage: storage, sites: filepath.Join(state.Dir(), decoySitesDir), now: time.Now, wake: make(chan struct{}, 1),
 	}
 	spec, err := state.Decoy()
@@ -142,8 +143,22 @@ func (h *decoyHost) Revision() string {
 	return agentproto.DecoyRevision(h.spec)
 }
 
-// State is how the decoy stands. The certificate is asked of the listener outside the lock.
+// State is how the decoy stands, and for AdGuard Home the name that signs in to it, once it is installed.
 func (h *decoyHost) State() agentproto.DecoyState {
+	state := h.listenerState()
+	h.mu.Lock()
+	mode := h.spec.Mode
+	h.mu.Unlock()
+	if mode == agentproto.DecoyAdGuard {
+		if user, err := h.adguardUser(); err == nil {
+			state.AdGuardUser = user
+		}
+	}
+	return state
+}
+
+// listenerState is how the listener stands. The certificate is asked of it outside the lock.
+func (h *decoyHost) listenerState() agentproto.DecoyState {
 	h.mu.Lock()
 	spec, failure, waiting, applied := h.spec, h.failure, h.waiting, h.applied != nil
 	h.mu.Unlock()
