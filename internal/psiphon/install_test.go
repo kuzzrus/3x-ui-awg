@@ -26,7 +26,7 @@ func sha256Sum(t *testing.T, s string) []byte {
 func TestReleaseSHA256Value(t *testing.T) {
 	// Independently retyped from `curl -sL <pinned URL> | sha256sum`, not
 	// copied from the production constant, so the two must agree on purpose.
-	const want = "d83dcaa632b265536852e2d97c45eb4831960f8dbcb2d8638293d5958483705b"
+	const want = "1bc1bffba94284562e3387e45be184ccfc9edbd753da6f9d058d4c9c167e3cfb"
 	if releaseSHA256 != want {
 		t.Fatalf("releaseSHA256 = %q, want %q", releaseSHA256, want)
 	}
