@@ -19,8 +19,8 @@ import (
 // releaseCommit/releaseSHA256 pin one commit of psiphon-tunnel-core-binaries --
 // that repo has no checksums.txt, so this is this package's own reviewed digest, bumped only deliberately.
 const (
-	releaseCommit = "196a723c3f07a35df0e36aa05190ad1cf3922d61"
-	releaseSHA256 = "d83dcaa632b265536852e2d97c45eb4831960f8dbcb2d8638293d5958483705b"
+	releaseCommit = "5ef8dc79dc7cb19b0db998bbe6c595e856f49439"
+	releaseSHA256 = "1bc1bffba94284562e3387e45be184ccfc9edbd753da6f9d058d4c9c167e3cfb"
 )
 
 // maxDownloadBytes bounds the download. The real binary is ~10 MiB; this only
