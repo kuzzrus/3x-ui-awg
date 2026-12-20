@@ -216,6 +216,7 @@ type process struct {
 	// and thereafter follows API results independently of the config snapshot.
 	liveAuthorization     runtimeAuthorization
 	authorizationRevision uint64
+	servedAdds            uint64
 	authorizationGrants   int
 	authorizationLimit    int
 	authorizationUnknown  bool
