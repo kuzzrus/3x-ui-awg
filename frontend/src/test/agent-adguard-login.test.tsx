@@ -41,6 +41,7 @@ describe('AgentAdGuardLogin', () => {
     expect(screen.getByLabelText('Login')).toHaveProperty('value', 'alice');
     expect(screen.getByText('https://home.example.com/dns-query')).toBeTruthy();
     expect(screen.getByText(/127\.0\.0\.1:7443/)).toBeTruthy();
+    expect(screen.getByText(/address above is for port 443/)).toBeTruthy();
   });
 
   it('says the node reports no login yet, with the two reasons it may have', () => {

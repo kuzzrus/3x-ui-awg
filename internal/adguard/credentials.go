@@ -2,7 +2,6 @@ package adguard
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"unicode"
 
@@ -73,18 +72,7 @@ func writeCredentials(user, password string) error {
 	if err != nil {
 		return fmt.Errorf("hashing the AdGuard Home password: %w", err)
 	}
-	raw, err := os.ReadFile(ConfigPath())
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", ConfigPath(), err)
-	}
-	updated, err := replaceUsers(raw, user, string(hash))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(ConfigPath(), updated, 0o600); err != nil {
-		return fmt.Errorf("cannot write %s: %w", ConfigPath(), err)
-	}
-	return nil
+	return editConfig(func(raw []byte) ([]byte, error) { return replaceUsers(raw, user, string(hash)) })
 }
 
 // replaceUsers swaps the users list for one holding just this account.
