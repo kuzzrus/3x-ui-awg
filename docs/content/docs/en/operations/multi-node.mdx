@@ -198,6 +198,11 @@ The row of an agent also has **Agent log**, the newest lines of its log with wha
 printed, at the level you choose, and **Restart Xray**, which restarts the core into the
 config the agent last ran. Connections through the node drop for a moment.
 
+The row also shows what the agent reads of its server: the CPU, the memory, the TCP and UDP
+connections, the three load averages, the uptime and the network speed. A dash stands for a
+figure the agent could not read, and for each one that an older agent does not send until
+you update it.
+
 An agent is updated from the Nodes page like a panel node: the update button, or the
 **Update available** tag, makes the agent run its installer again, on the latest release or
 on the dev channel as the dialog says. It restarts onto the new version and keeps its

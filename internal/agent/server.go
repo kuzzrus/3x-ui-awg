@@ -277,6 +277,16 @@ func (s *Server) getStatus(w http.ResponseWriter, _ *http.Request) {
 		NetDown:        sys.netDown,
 		Sidecars:       s.sidecars.States(),
 		Decoy:          s.decoy.State(),
+
+		MemUsedBytes:      sys.memUsed,
+		MemTotalBytes:     sys.memTotal,
+		MemAvailableBytes: sys.memAvailable,
+		PhysicalCores:     sys.physicalCores,
+		LogicalCores:      sys.logicalCores,
+		TcpCount:          sys.tcp,
+		UdpCount:          sys.udp,
+		Loads:             sys.loads,
+		Unavailable:       sys.unavailable,
 	})
 }
 
