@@ -2,7 +2,6 @@ package adguard
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
@@ -28,18 +27,7 @@ func SetPorts(webPort, dnsPort int) error {
 	if err := checkPorts(webPort, dnsPort); err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(ConfigPath())
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", ConfigPath(), err)
-	}
-	updated, err := replacePorts(raw, webPort, dnsPort)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(ConfigPath(), updated, 0o600); err != nil {
-		return fmt.Errorf("cannot write %s: %w", ConfigPath(), err)
-	}
-	return nil
+	return editConfig(func(raw []byte) ([]byte, error) { return replacePorts(raw, webPort, dnsPort) })
 }
 
 // replacePorts swaps the two ports in the parsed document, so that every other setting comes back out byte for byte.

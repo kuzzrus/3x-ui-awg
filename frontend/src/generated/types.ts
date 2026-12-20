@@ -1439,6 +1439,7 @@ export interface NodeDecoyForm {
 }
 
 export interface NodeDecoyState {
+  adguardUser: string;
   cert: string;
   certNotAfter: number;
   message: string;

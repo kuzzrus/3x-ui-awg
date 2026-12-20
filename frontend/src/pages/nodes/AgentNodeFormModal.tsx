@@ -13,7 +13,7 @@ import {
   Switch,
   message,
 } from 'antd';
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 
 import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import type { Msg } from '@/utils';
@@ -27,6 +27,7 @@ import { FormField, rhfZodValidate } from '@/components/form/rhf';
 import { selectTagRender } from '@/components/form/SelectTag';
 import { useNodeTags } from '@/api/queries/useNodeTags';
 import { useNodeOutboundOptions } from './useNodeOutboundOptions';
+import AgentAdGuardLogin from './AgentAdGuardLogin';
 import AgentConnectionFields from './AgentConnectionFields';
 import AgentDecoyFields from './AgentDecoyFields';
 import { defaultAgentValues, withDecoyDomain } from './agentFormValues';
@@ -80,6 +81,7 @@ export default function AgentNodeFormModal({
 }: AgentNodeFormModalProps) {
   const { t } = useTranslation();
   const methods = useForm<AgentFormValues>({ defaultValues: defaultAgentValues() });
+  const decoyMode = useWatch({ control: methods.control, name: 'decoyMode' });
   const [messageApi, messageContextHolder] = message.useMessage();
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -92,10 +94,13 @@ export default function AgentNodeFormModal({
 
   // Reset during render, not in an effect, so the first frame is already clean.
   const [synced, setSynced] = useState<NodeRecord | null>(null);
+  // A new password is shown once, so each opening of the dialog starts the block that shows it afresh.
+  const [session, setSession] = useState(0);
   if (!open) {
     if (synced) setSynced(null);
   } else if (synced !== node) {
     setSynced(node);
+    setSession((n) => n + 1);
     setAdvancedOpen(usesAdvancedOptions(node));
     const base = defaultAgentValues();
     methods.reset({
@@ -190,6 +195,10 @@ export default function AgentNodeFormModal({
             </FormField>
 
             <AgentDecoyFields />
+
+            {node.decoy?.mode === 'adguard' && decoyMode === 'adguard' && (
+              <AgentAdGuardLogin key={session} node={node} />
+            )}
 
             <Collapse
               ghost

@@ -2948,6 +2948,29 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
+        path: '/panel/api/nodes/adguardLogin/:id',
+        summary:
+          'Set the account that signs in to the AdGuard Home an agent node runs for its decoy. The agent restarts AdGuard Home and keeps only a hash of the password, and the panel keeps none, so the caller has to save it. A node whose AdGuard Home is not installed yet is refused, and an agent from before the endpoint is reported as too old.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' },
+          {
+            name: 'user',
+            in: 'body (json)',
+            type: 'string',
+            desc: 'The login, at most 64 characters, with no control characters and no space at either end.',
+          },
+          {
+            name: 'password',
+            in: 'body (json)',
+            type: 'string',
+            desc: 'The password, from 8 to 128 characters.',
+          },
+        ],
+        body: '{\n  "user": "admin",\n  "password": "a-long-password"\n}',
+        response: '{\n  "success": true,\n  "msg": "AdGuard Home login"\n}',
+      },
+      {
+        method: 'POST',
         path: '/panel/api/nodes/restartXray/:id',
         summary:
           'Restart the Xray core of a node. An agent restarts into the config it last ran and every connection through it drops for a moment; a node that is disabled is refused.',

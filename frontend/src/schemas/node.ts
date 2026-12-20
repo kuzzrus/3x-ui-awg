@@ -112,6 +112,7 @@ export const NodeRecordSchema = z
         cert: z.string(),
         certNotAfter: z.number(),
         message: z.string(),
+        adguardUser: z.string(),
       })
       .partial()
       .nullish(),

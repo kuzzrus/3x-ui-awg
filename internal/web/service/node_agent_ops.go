@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/adguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 )
@@ -45,4 +46,40 @@ func (s *NodeService) AgentLogs(id, count int, level string) ([]string, error) {
 		return nil, err
 	}
 	return logs.Lines, nil
+}
+
+// SetAgentAdGuardLogin sets the account that signs in to the AdGuard Home an agent node runs for its decoy. The
+// panel keeps no copy of the password: the agent hashes it, which is why the page shows it once.
+func (s *NodeService) SetAgentAdGuardLogin(id int, user, password string) error {
+	if err := adguard.ValidateCredentials(user, password); err != nil {
+		return err
+	}
+	n, err := s.GetById(id)
+	if err != nil {
+		return err
+	}
+	if n.Kind != model.NodeKindAgent {
+		return errors.New("only an agent node runs an AdGuard Home to set the login of")
+	}
+	mgr := runtime.GetManager()
+	if mgr == nil {
+		return errors.New("runtime manager unavailable")
+	}
+	rt, err := mgr.AgentFor(n)
+	if err != nil {
+		return err
+	}
+	client, err := rt.Client()
+	if err != nil {
+		return err
+	}
+	_, err = client.PutAdGuardLogin(context.Background(), user, password)
+	var answer *runtime.AgentError
+	switch {
+	case errors.As(err, &answer) && answer.Status == http.StatusNotFound:
+		return errors.New("this agent is too old to set the login of its AdGuard Home: update it")
+	case errors.As(err, &answer) && answer.Status == http.StatusConflict:
+		return errors.New("AdGuard Home is not installed on this node yet: wait until its decoy runs")
+	}
+	return err
 }

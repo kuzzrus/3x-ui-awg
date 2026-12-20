@@ -1052,13 +1052,14 @@ type NodeDecoy struct {
 	Port     int    `json:"port" example:"7443"`
 }
 
-// NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting,
-// running or failed, and where its certificate stood.
+// NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting, running or
+// failed, where its certificate stood, and the name that signs in to its AdGuard Home once that is installed.
 type NodeDecoyState struct {
 	State        string `json:"state" example:"running"`
 	Cert         string `json:"cert" example:"obtained"`
 	CertNotAfter int64  `json:"certNotAfter" example:"1800000000"`
 	Message      string `json:"message" example:""`
+	AdGuardUser  string `json:"adguardUser" example:"admin"`
 }
 
 // NodeSummary is the read-only identity of a node as published one hop up: the

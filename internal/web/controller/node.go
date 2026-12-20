@@ -18,6 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// adguardLoginBodyLimit bounds the body of a change of login: a name of 64 characters and a password of 128.
+const adguardLoginBodyLimit = 8 << 10
+
 type NodeController struct {
 	nodeService      service.NodeService
 	xrayService      service.XrayService
@@ -50,6 +53,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/probe/:id", a.probe)
 	g.POST("/updatePanel", a.updatePanel)
 	g.POST("/agentLogs/:id/:count", a.agentLogs)
+	g.POST("/adguardLogin/:id", a.adguardLogin)
 	g.POST("/restartXray/:id", a.restartXray)
 	g.POST("/restartPanel/:id", a.restartPanel)
 	g.GET("/history/:id/:metric/:bucket", a.history)
@@ -405,6 +409,26 @@ func (a *NodeController) probe(c *gin.Context) {
 		return
 	}
 	jsonObj(c, patch.ToUI(probeErr == nil), nil)
+}
+
+// adguardLogin sets the account that signs in to the AdGuard Home of an agent node's decoy. The password is passed
+// on to the agent and kept nowhere else.
+func (a *NodeController) adguardLogin(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "get"), err)
+		return
+	}
+	var req struct {
+		User     string `json:"user" form:"user"`
+		Password string `json:"password" form:"password"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, adguardLoginBodyLimit)
+	if err := c.ShouldBind(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsg(c, I18nWeb(c, "pages.nodes.toasts.adguardLogin"), a.nodeService.SetAgentAdGuardLogin(id, req.User, req.Password))
 }
 
 // agentLogs returns the newest lines of an agent node's log, the core's output included.

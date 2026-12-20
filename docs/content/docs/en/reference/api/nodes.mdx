@@ -145,6 +145,13 @@ _openapi:
         agent from before the endpoint is reported as too old.
       url: '#return-the-newest-lines-of-an-agent-nodes-log-newest-first-with-what-its-core-printed-only-an-agent-node-has-a-log-to-read-from-here-an-agent-from-before-the-endpoint-is-reported-as-too-old'
     - depth: 2
+      title: Set the account that signs in to the AdGuard Home an agent node runs for
+        its decoy. The agent restarts AdGuard Home and keeps only a hash of the
+        password, and the panel keeps none, so the caller has to save it. A node
+        whose AdGuard Home is not installed yet is refused, and an agent from
+        before the endpoint is reported as too old.
+      url: '#set-the-account-that-signs-in-to-the-adguard-home-an-agent-node-runs-for-its-decoy-the-agent-restarts-adguard-home-and-keeps-only-a-hash-of-the-password-and-the-panel-keeps-none-so-the-caller-has-to-save-it-a-node-whose-adguard-home-is-not-installed-yet-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old'
+    - depth: 2
       title: 'Read the shared routing rules this panel keeps on its selected nodes.
         rules is the list as edited, including disabled rules and comments. hash
         names the enabled rules: a node is in sync when its routingHash equals
@@ -280,6 +287,12 @@ _openapi:
           its core printed. Only an agent node has a log to read from here; an
           agent from before the endpoint is reported as too old.
         id: return-the-newest-lines-of-an-agent-nodes-log-newest-first-with-what-its-core-printed-only-an-agent-node-has-a-log-to-read-from-here-an-agent-from-before-the-endpoint-is-reported-as-too-old
+      - content: Set the account that signs in to the AdGuard Home an agent node runs
+          for its decoy. The agent restarts AdGuard Home and keeps only a hash
+          of the password, and the panel keeps none, so the caller has to save
+          it. A node whose AdGuard Home is not installed yet is refused, and an
+          agent from before the endpoint is reported as too old.
+        id: set-the-account-that-signs-in-to-the-adguard-home-an-agent-node-runs-for-its-decoy-the-agent-restarts-adguard-home-and-keeps-only-a-hash-of-the-password-and-the-panel-keeps-none-so-the-caller-has-to-save-it-a-node-whose-adguard-home-is-not-installed-yet-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old
       - content: 'Read the shared routing rules this panel keeps on its selected nodes.
           rules is the list as edited, including disabled rules and comments.
           hash names the enabled rules: a node is in sync when its routingHash
@@ -307,7 +320,7 @@ export default function Layout(props) {
   return (
     <>
       {props.children}
-      <OpenAPIPage document="./public/openapi.json" webhooks={[]} operations={[{"path":"/panel/api/nodes/list","method":"get"},{"path":"/panel/api/nodes/decoySites","method":"get"},{"path":"/panel/api/nodes/decoySites/upload","method":"post"},{"path":"/panel/api/nodes/decoySites/del/{sha}","method":"post"},{"path":"/panel/api/nodes/overview","method":"get"},{"path":"/panel/api/nodes/mtls/ca","method":"post"},{"path":"/panel/api/nodes/mtls/trustCA","method":"post"},{"path":"/panel/api/nodes/mtls/reloadClient","method":"post"},{"path":"/panel/api/nodes/get/{id}","method":"get"},{"path":"/panel/api/nodes/webCert/{id}","method":"get"},{"path":"/panel/api/nodes/add","method":"post"},{"path":"/panel/api/nodes/addAgent","method":"post"},{"path":"/panel/api/nodes/repairAgent/{id}","method":"post"},{"path":"/panel/api/nodes/update/{id}","method":"post"},{"path":"/panel/api/nodes/del/{id}","method":"post"},{"path":"/panel/api/nodes/setEnable/{id}","method":"post"},{"path":"/panel/api/nodes/test","method":"post"},{"path":"/panel/api/nodes/certFingerprint","method":"post"},{"path":"/panel/api/nodes/inbounds","method":"post"},{"path":"/panel/api/nodes/probe/{id}","method":"post"},{"path":"/panel/api/nodes/restartXray/{id}","method":"post"},{"path":"/panel/api/nodes/restartPanel/{id}","method":"post"},{"path":"/panel/api/nodes/updatePanel","method":"post"},{"path":"/panel/api/nodes/agentLogs/{id}/{count}","method":"post"},{"path":"/panel/api/nodes/routing","method":"get"},{"path":"/panel/api/nodes/routing","method":"post"},{"path":"/panel/api/nodes/history/{id}/{metric}/{bucket}","method":"get"}]} showTitle />
+      <OpenAPIPage document="./public/openapi.json" webhooks={[]} operations={[{"path":"/panel/api/nodes/list","method":"get"},{"path":"/panel/api/nodes/decoySites","method":"get"},{"path":"/panel/api/nodes/decoySites/upload","method":"post"},{"path":"/panel/api/nodes/decoySites/del/{sha}","method":"post"},{"path":"/panel/api/nodes/overview","method":"get"},{"path":"/panel/api/nodes/mtls/ca","method":"post"},{"path":"/panel/api/nodes/mtls/trustCA","method":"post"},{"path":"/panel/api/nodes/mtls/reloadClient","method":"post"},{"path":"/panel/api/nodes/get/{id}","method":"get"},{"path":"/panel/api/nodes/webCert/{id}","method":"get"},{"path":"/panel/api/nodes/add","method":"post"},{"path":"/panel/api/nodes/addAgent","method":"post"},{"path":"/panel/api/nodes/repairAgent/{id}","method":"post"},{"path":"/panel/api/nodes/update/{id}","method":"post"},{"path":"/panel/api/nodes/del/{id}","method":"post"},{"path":"/panel/api/nodes/setEnable/{id}","method":"post"},{"path":"/panel/api/nodes/test","method":"post"},{"path":"/panel/api/nodes/certFingerprint","method":"post"},{"path":"/panel/api/nodes/inbounds","method":"post"},{"path":"/panel/api/nodes/probe/{id}","method":"post"},{"path":"/panel/api/nodes/restartXray/{id}","method":"post"},{"path":"/panel/api/nodes/restartPanel/{id}","method":"post"},{"path":"/panel/api/nodes/updatePanel","method":"post"},{"path":"/panel/api/nodes/agentLogs/{id}/{count}","method":"post"},{"path":"/panel/api/nodes/adguardLogin/{id}","method":"post"},{"path":"/panel/api/nodes/routing","method":"get"},{"path":"/panel/api/nodes/routing","method":"post"},{"path":"/panel/api/nodes/history/{id}/{metric}/{bucket}","method":"get"}]} showTitle />
     </>
   );
 }

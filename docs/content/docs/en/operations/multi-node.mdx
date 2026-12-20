@@ -326,10 +326,15 @@ cannot be deleted, and a node whose agent is too old for sites says so until you
 folder next to its database, so a backup of the database alone does not carry them: after a restore, upload the site again, and the nodes
 go on serving what they hold meanwhile.
 
-**AdGuard Home** is not a pretend site: the node installs it, which takes a few minutes, and a visitor who
-tries it finds a working DNS service behind a login page nobody has the password of. Until it is there the
-chip beside the node says what it waits for. It runs on the loopback of the node only, and takes some tens of
-megabytes of memory, so keep it for a node with room to spare.
+**AdGuard Home** is not a pretend site: the node installs it, which takes a few minutes, and a visitor finds
+a working AdGuard Home with its login page, and a DNS-over-HTTPS service on `/dns-query` of the same domain.
+Until it is there the chip beside the node says what it waits for. The node makes a random password for it
+and keeps only a hash, so set your own in the settings of the node: the AdGuard Home login block there changes
+the login and the password, restarts AdGuard Home, and shows the new password once, since the panel keeps
+none. The admin page and the DNS service answer anyone who reaches the domain of the decoy, so choose a
+strong password and set who may use the DNS service in the access settings of AdGuard Home. It runs on the
+loopback of the node only, and takes some tens of megabytes of memory, so keep it for a node with room to
+spare. An agent from before this setting reports that it is too old to take it until you update it.
 
 <Callout type="info">
   The decoy of a node is its own. It has nothing to do with the reverse proxy of the panel, which serves

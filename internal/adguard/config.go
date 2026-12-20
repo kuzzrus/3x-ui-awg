@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -74,6 +75,28 @@ func Seed(opts SeedOptions) (string, error) {
 		return "", fmt.Errorf("cannot write %s: %w", ConfigPath(), err)
 	}
 	return password, nil
+}
+
+// configMu keeps the edits of the config apart: the account and the ports are changed from different places, and each
+// edit reads the whole file and writes it back.
+var configMu sync.Mutex
+
+// editConfig hands the config to change and writes back what it returns, with no other edit in between.
+func editConfig(change func(raw []byte) ([]byte, error)) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+	raw, err := os.ReadFile(ConfigPath())
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", ConfigPath(), err)
+	}
+	updated, err := change(raw)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(ConfigPath(), updated, 0o600); err != nil {
+		return fmt.Errorf("cannot write %s: %w", ConfigPath(), err)
+	}
+	return nil
 }
 
 // renderConfig builds the seed config.

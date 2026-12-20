@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/adguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
@@ -38,6 +39,8 @@ type Server struct {
 	routes   map[string]http.HandlerFunc
 	paths    map[string]bool
 	refusals refusalLog
+	// adguardLogin changes the account of AdGuard Home: the manager's, unless a test sets another.
+	adguardLogin func(user, password string) error
 }
 
 func NewServer(core *Core, state *State, secret string) (*Server, error) {
@@ -55,6 +58,8 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		updater:  &updater{stateDir: state.Dir()},
 		sidecars: sidecars,
 		decoy:    newDecoyHost(state, frontProxyRunner{}, sidecars, guid, filepath.Join(state.Dir(), decoyCertsDir)),
+		// adguardLogin is the manager's, so a change of account stops and starts the one process the sidecar sees.
+		adguardLogin: adguard.GetManager().SetCredentials,
 	}
 	s.routes = map[string]http.HandlerFunc{}
 	s.paths = map[string]bool{}
@@ -74,6 +79,7 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		{http.MethodPut, agentproto.PathSidecars, s.putSidecars},
 		{http.MethodPut, agentproto.PathDecoy, s.putDecoy},
 		{http.MethodPut, agentproto.PathDecoySite, s.putDecoySite},
+		{http.MethodPut, agentproto.PathAdGuardLogin, s.putAdGuardLogin},
 	} {
 		s.routes[route.method+" "+route.path] = route.handler
 		s.paths[route.path] = true
@@ -305,6 +311,28 @@ func (s *Server) putDecoy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "keep the decoy: "+err.Error())
+	}
+}
+
+// putAdGuardLogin replaces the account of AdGuard Home with the one the master sends, by the rules its own page
+// keeps. The password is only hashed here, and no answer or log line repeats it.
+func (s *Server) putAdGuardLogin(w http.ResponseWriter, r *http.Request) {
+	var login agentproto.AdGuardLogin
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, agentproto.MaxAdGuardLoginBytes)).Decode(&login); err != nil {
+		writeError(w, http.StatusBadRequest, "the login is not a JSON object with a user and a password")
+		return
+	}
+	if err := adguard.ValidateCredentials(login.User, login.Password); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	switch err := s.adguardLogin(login.User, login.Password); {
+	case err == nil:
+		writeJSON(w, http.StatusOK, agentproto.AdGuardLoginAnswer{User: login.User})
+	case errors.Is(err, adguard.ErrNotInstalled):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "set the login of AdGuard Home: "+err.Error())
 	}
 }
 

@@ -121,7 +121,7 @@ func TestHeartbeatStoresHowTheDecoyStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := pairing.Node.Id
-	state := model.NodeDecoyState{State: "running", Cert: "obtained", CertNotAfter: 1_800_000_000}
+	state := model.NodeDecoyState{State: "running", Cert: "obtained", CertNotAfter: 1_800_000_000, AdGuardUser: "alice"}
 
 	if err := svc.UpdateHeartbeat(id, HeartbeatPatch{Status: "online", DecoyState: &state}); err != nil {
 		t.Fatal(err)
@@ -149,8 +149,8 @@ func TestHeartbeatStoresHowTheDecoyStands(t *testing.T) {
 
 func TestDecoyStateFromAnAgentIsBounded(t *testing.T) {
 	long := strings.Repeat("я", maxSidecarMessageLen*2)
-	got := decoyStateFrom(agentproto.DecoyState{State: strings.Repeat("s", 100), Cert: strings.Repeat("c", 100), CertNotAfter: 7, Message: long})
-	if len(got.State) != maxDecoyStateLen || len(got.Cert) != maxDecoyStateLen || len([]rune(got.Message)) != maxSidecarMessageLen || got.CertNotAfter != 7 {
+	got := decoyStateFrom(agentproto.DecoyState{State: strings.Repeat("s", 100), Cert: strings.Repeat("c", 100), CertNotAfter: 7, Message: long, AdGuardUser: strings.Repeat("u", 100)})
+	if len(got.State) != maxDecoyStateLen || len(got.Cert) != maxDecoyStateLen || len([]rune(got.Message)) != maxSidecarMessageLen || got.CertNotAfter != 7 || len(got.AdGuardUser) != maxAdGuardUserLen {
 		t.Fatalf("state = %+v, want the texts cut to what the panel stores and the date kept", got)
 	}
 }

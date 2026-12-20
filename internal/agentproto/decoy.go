@@ -91,6 +91,19 @@ type DecoyState struct {
 	Cert         string `json:"cert,omitempty"`
 	CertNotAfter int64  `json:"certNotAfter,omitempty"` // unix seconds
 	Message      string `json:"message,omitempty"`
+	// AdGuardUser is the name the AdGuard Home of a decoy of mode adguard takes once it is installed, never its password.
+	AdGuardUser string `json:"adguardUser,omitempty"`
+}
+
+// AdGuardLogin is the body of PathAdGuardLogin: the account that replaces the one AdGuard Home has.
+type AdGuardLogin struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// AdGuardLoginAnswer is what PathAdGuardLogin answers: the name that now signs in.
+type AdGuardLoginAnswer struct {
+	User string `json:"user"`
 }
 
 // Decoy is the answer of PathDecoy: the decoy as the agent keeps it, and how it stands.

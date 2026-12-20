@@ -37,6 +37,8 @@ const (
 	// a decoy is up.
 	agentSidecarsTimeout = 10 * time.Second
 	agentDecoyTimeout    = 10 * time.Second
+	// Changing the account of AdGuard Home restarts it, and the call runs inside a request the panel cuts off after 30 s.
+	agentAdGuardLoginTimeout = 25 * time.Second
 	// A geo file is tens of megabytes and the link to a node may be slow, and a decoy site may be of that size too.
 	agentGeoSendTimeout       = 15 * time.Minute
 	agentDecoySiteSendTimeout = 15 * time.Minute
@@ -261,6 +263,20 @@ func (c *AgentClient) PutDecoy(ctx context.Context, spec agentproto.DecoySpec) (
 	}
 	var out agentproto.Decoy
 	if err := c.do(ctx, http.MethodPut, agentproto.PathDecoy, nil, body, agentDecoyTimeout, maxAnswerBytes, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PutAdGuardLogin sets the account of the AdGuard Home that the agent runs for its decoy. The agent restarts it
+// and keeps only a hash of the password.
+func (c *AgentClient) PutAdGuardLogin(ctx context.Context, user, password string) (*agentproto.AdGuardLoginAnswer, error) {
+	body, err := json.Marshal(agentproto.AdGuardLogin{User: user, Password: password})
+	if err != nil {
+		return nil, err
+	}
+	var out agentproto.AdGuardLoginAnswer
+	if err := c.do(ctx, http.MethodPut, agentproto.PathAdGuardLogin, nil, body, agentAdGuardLoginTimeout, maxAnswerBytes, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -159,6 +159,13 @@ func TestWireFieldNames(t *testing.T) {
 		},
 		{"decoy site", DecoySite{Sha256: siteDigest, Size: 3}, `{"sha256":"` + siteDigest + `","size":3}`},
 		{
+			"decoy state with the account of AdGuard Home",
+			DecoyState{State: DecoyStateRunning, AdGuardUser: "alice"},
+			`{"state":"running","adguardUser":"alice"}`,
+		},
+		{"login of AdGuard Home", AdGuardLogin{User: "alice", Password: "p"}, `{"user":"alice","password":"p"}`},
+		{"answer to a login of AdGuard Home", AdGuardLoginAnswer{User: "alice"}, `{"user":"alice"}`},
+		{
 			"sidecars",
 			Sidecars{Revision: "r", Enabled: []string{SidecarTor}, States: []SidecarState{{Name: SidecarTor, State: SidecarInstalling}}},
 			`{"revision":"r","enabled":["tor"],"states":[{"name":"tor","state":"installing"}]}`,

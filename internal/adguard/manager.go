@@ -2,6 +2,7 @@ package adguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 )
+
+// ErrNotInstalled is what starting AdGuard Home, or changing its account, answers while it is not installed.
+var ErrNotInstalled = errors.New("AdGuard Home is not installed")
 
 // startupTimeout bounds how long Start waits for AdGuard Home to bind its
 // listener. Loading filter lists happens after that, so this only covers
@@ -142,7 +146,7 @@ func (m *Manager) startLocked() error {
 		return nil
 	}
 	if !IsInstalled() {
-		return fmt.Errorf("AdGuard Home is not installed")
+		return ErrNotInstalled
 	}
 	addr, err := WebAddr()
 	if err != nil {
@@ -214,7 +218,7 @@ func (m *Manager) SetCredentials(user, password string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !IsConfigured() {
-		return fmt.Errorf("AdGuard Home is not installed")
+		return ErrNotInstalled
 	}
 	wasRunning := m.proc != nil && m.proc.IsRunning()
 	if wasRunning {
