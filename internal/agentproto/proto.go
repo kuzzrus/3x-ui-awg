@@ -99,6 +99,19 @@ type Status struct {
 	UptimeSecs     uint64  `json:"uptimeSecs"`
 	NetUp          uint64  `json:"netUp"`
 	NetDown        uint64  `json:"netDown"`
+	// The figures down to Unavailable are the rest of what the node list shows of a host. A nil one was not
+	// measured, and an agent that predates them sends none, so its row keeps a dash for each.
+	MemUsedBytes      *uint64   `json:"memUsedBytes,omitempty"`
+	MemTotalBytes     *uint64   `json:"memTotalBytes,omitempty"`
+	MemAvailableBytes *uint64   `json:"memAvailableBytes,omitempty"`
+	PhysicalCores     *int      `json:"physicalCores,omitempty"`
+	LogicalCores      *int      `json:"logicalCores,omitempty"`
+	TcpCount          *int      `json:"tcpCount,omitempty"`
+	UdpCount          *int      `json:"udpCount,omitempty"`
+	Loads             []float64 `json:"loads,omitempty"` // the 1, 5 and 15 minute averages
+	// Unavailable names the figures above NetDown that the agent could not read, by the keys the panel's own
+	// status uses: cpu, mem, uptime, netUp and netDown. An agent that predates it names none.
+	Unavailable []string `json:"unavailable,omitempty"`
 	// Sidecars is how each helper program the agent was told to run stands; an agent that has
 	// none to run, and one that predates them, report an empty list.
 	Sidecars []SidecarState `json:"sidecars"`

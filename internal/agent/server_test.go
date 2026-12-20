@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,22 @@ func TestServerAppliesAConfigAndReportsIt(t *testing.T) {
 	}
 	if status.MemPct < 0 || status.MemPct > 100 || status.CpuPct < 0 || status.UptimeSecs == 0 {
 		t.Fatalf("host figures in status = %+v are out of range", status)
+	}
+}
+
+func TestServerReportsTheFiguresOfTheNodeList(t *testing.T) {
+	s := newServerFixture(t)
+
+	status := decode[agentproto.Status](t, s.authed(http.MethodGet, agentproto.PathStatus, nil), http.StatusOK)
+	if status.MemTotalBytes == nil || status.MemUsedBytes == nil || status.MemAvailableBytes == nil ||
+		*status.MemTotalBytes == 0 || *status.MemUsedBytes > *status.MemTotalBytes {
+		t.Fatalf("memory in status = used %v of %v, want bytes", status.MemUsedBytes, status.MemTotalBytes)
+	}
+	if status.TcpCount == nil || status.UdpCount == nil || status.LogicalCores == nil || len(status.Loads) != 3 {
+		t.Fatalf("status = %+v, want the connections, the cores and the three loads", status)
+	}
+	if slices.Contains(status.Unavailable, "cpu") || slices.Contains(status.Unavailable, "mem") || slices.Contains(status.Unavailable, "uptime") {
+		t.Fatalf("unavailable = %v, want the cpu, the memory and the uptime read", status.Unavailable)
 	}
 }
 
