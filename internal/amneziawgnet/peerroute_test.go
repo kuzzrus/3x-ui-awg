@@ -484,11 +484,22 @@ func TestPeersRoutedByTheServerAreCountedOnBothSides(t *testing.T) {
 		t.Fatalf("a -> b over TCP: %v", err)
 	}
 
+	// The close of the connection is still crossing the server, and a take that falls between the two counters of one packet
+	// sees only one of them: the sums meet once the packets have landed, so read again until they do.
 	got := map[string]RoutedTraffic{}
-	for _, r := range tri.server.TakeRoutedTraffic() {
-		got[r.Email] = r
+	var a, b RoutedTraffic
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		for _, r := range tri.server.TakeRoutedTraffic() {
+			sum := got[r.Email]
+			sum.Up += r.Up
+			sum.Down += r.Down
+			got[r.Email] = sum
+		}
+		a, b = got["a@x"], got["b@x"]
+		if (a.Up+b.Up == a.Down+b.Down && a.Up+b.Up != 0) || time.Now().After(deadline) {
+			break
+		}
 	}
-	a, b := got["a@x"], got["b@x"]
 	if a.Up == 0 || a.Down == 0 || b.Up == 0 || b.Down == 0 {
 		t.Errorf("a = %+v, b = %+v, want both to have sent and received: the echo went both ways", a, b)
 	}
