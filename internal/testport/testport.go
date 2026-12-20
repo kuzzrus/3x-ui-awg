@@ -4,10 +4,19 @@ package testport
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"strconv"
 	"sync"
 	"testing"
+)
+
+// The kernel gives any socket that asks for a port one from its own range (32768 and up on Linux), a connection's source port
+// too. A port taken from there can be somebody else's by the time a fixture binds it, so the ports reserved here lie below.
+const (
+	lowestPort  = 20000
+	highestPort = 29999
+	quietTries  = 100
 )
 
 var (
@@ -64,7 +73,42 @@ func reserve(tb testing.TB, probe func() (int, error)) int {
 	return 0
 }
 
+// quietPort picks a port below the kernel's range that is free now for the protocols asked for, or reports that
+// quietTries picks all found a port in use.
+func quietPort(tcp, udp bool) (int, bool) {
+	for range quietTries {
+		port := lowestPort + rand.IntN(highestPort-lowestPort+1)
+		if bindable(port, tcp, udp) {
+			return port, true
+		}
+	}
+	return 0, false
+}
+
+// bindable reports whether port can be bound on the loopback address for each protocol asked for.
+func bindable(port int, tcp, udp bool) bool {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if tcp {
+		listener, err := listenConfig.Listen(context.Background(), "tcp", addr)
+		if err != nil {
+			return false
+		}
+		defer listener.Close()
+	}
+	if udp {
+		conn, err := listenConfig.ListenPacket(context.Background(), "udp", addr)
+		if err != nil {
+			return false
+		}
+		defer conn.Close()
+	}
+	return true
+}
+
 func probeTCP() (int, error) {
+	if port, ok := quietPort(true, false); ok {
+		return port, nil
+	}
 	listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
@@ -74,6 +118,9 @@ func probeTCP() (int, error) {
 }
 
 func probeUDP() (int, error) {
+	if port, ok := quietPort(false, true); ok {
+		return port, nil
+	}
 	conn, err := listenConfig.ListenPacket(context.Background(), "udp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
@@ -84,6 +131,9 @@ func probeUDP() (int, error) {
 
 // A port free for TCP can be taken, or excluded on Windows, for UDP.
 func probeTCPAndUDP() (int, error) {
+	if port, ok := quietPort(true, true); ok {
+		return port, nil
+	}
 	for range 20 {
 		listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
