@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Select, Switch } from 'antd';
+import { Alert, Select, Switch } from 'antd';
 import { useFormContext, useWatch } from 'react-hook-form';
 
 import { FormField } from '@/components/form/rhf';
@@ -15,11 +16,20 @@ import { useOutboundTags } from '@/api/queries/useOutboundTags';
 // is allocated and owned entirely by the backend.
 export default function TproxyFields() {
   const { t } = useTranslation();
-  const { control } = useFormContext();
+  const { control, setValue } = useFormContext();
   const routeThroughXray = useWatch({ control, name: 'settings.routeThroughXray' }) as
     | boolean
     | undefined;
+  const nodeId = useWatch({ control, name: 'nodeId' }) as number | null | undefined;
+  const onNode = typeof nodeId === 'number';
   const { data: outboundTags } = useOutboundTags({ excludeBlackhole: true });
+  // The bridge to Xray runs on this panel's host, which a node's engine is not on.
+  useEffect(() => {
+    if (onNode && routeThroughXray) setValue('settings.routeThroughXray', false);
+  }, [onNode, routeThroughXray, setValue]);
+  if (onNode) {
+    return <Alert type="info" showIcon title={t('pages.inbounds.form.tproxyOnNodeHint')} />;
+  }
   return (
     <>
       <FormField

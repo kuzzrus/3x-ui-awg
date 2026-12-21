@@ -122,12 +122,34 @@ fetch_archive() {
 
 # The release carries the panel, sidecar binaries and more, but the agent needs three
 # kinds of entry: GNU tar unpacks only those, any other tar unpacks all.
+# The programs of the Telegram web proxy, which the archive of amd64 alone ships.
+SIDECAR_PROGRAMS="tproxy-linux-amd64 mtproxy-linux-amd64"
+
 unpack_archive() {
-    if tar --version 2> /dev/null | grep -q 'GNU tar'; then
-        tar -xzf "$archive" -C "$work" --wildcards 'x-ui/x-ui-agent' "x-ui/bin/xray-linux-$(arch)" 'x-ui/bin/*.dat'
-    else
+    if ! tar --version 2> /dev/null | grep -q 'GNU tar'; then
         tar -xzf "$archive" -C "$work"
+        return
     fi
+    # GNU tar fails on a pattern that matches nothing, so only what the archive lists is asked for.
+    local entries program extra=()
+    entries=$(tar -tzf "$archive") || return
+    for program in $SIDECAR_PROGRAMS; do
+        if grep -qx "x-ui/bin/$program" <<< "$entries"; then
+            extra+=("x-ui/bin/$program")
+        fi
+    done
+    tar -xzf "$archive" -C "$work" --wildcards 'x-ui/x-ui-agent' "x-ui/bin/xray-linux-$(arch)" 'x-ui/bin/*.dat' \
+        ${extra[@]+"${extra[@]}"}
+}
+
+# Puts the programs of the Telegram web proxy that were unpacked beside the core.
+put_sidecar_programs() {
+    local program
+    for program in $SIDECAR_PROGRAMS; do
+        if [[ -s "$work/x-ui/bin/$program" ]]; then
+            put_binary "$work/x-ui/bin/$program" "$INSTALL_DIR/bin/$program"
+        fi
+    done
 }
 
 # Succeeds when the archive lists the agent. An archive that cannot be listed (cut short,
@@ -244,6 +266,7 @@ install_agent() {
     install -d -m 0750 "$LOG_DIR"
     put_binary "$agent_bin" "$INSTALL_DIR/x-ui-agent"
     put_binary "$work/x-ui/bin/xray-linux-$(arch)" "$INSTALL_DIR/bin/$(core_name)"
+    put_sidecar_programs
     local geo
     for geo in "$work"/x-ui/bin/*.dat; do
         if [[ -e "$geo" ]]; then

@@ -16,9 +16,15 @@ describe('nodeHostsProtocol', () => {
   });
 
   it('keeps what only the panel serves off every node', () => {
-    for (const protocol of ['http', 'mixed', 'tunnel', 'tun', 'tproxy', 'naiveproxy']) {
+    for (const protocol of ['http', 'mixed', 'tunnel', 'tun', 'naiveproxy']) {
       expect(nodeHostsProtocol(protocol, 'panel')).toBe(false);
       expect(nodeHostsProtocol(protocol, 'agent')).toBe(false);
     }
+  });
+
+  it('gives the Telegram web proxy to agent nodes alone, which serve it themselves', () => {
+    expect(nodeHostsProtocol('tproxy')).toBe(false);
+    expect(nodeHostsProtocol('tproxy', 'panel')).toBe(false);
+    expect(nodeHostsProtocol('tproxy', 'agent')).toBe(true);
   });
 });

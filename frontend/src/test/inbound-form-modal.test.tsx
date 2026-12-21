@@ -111,6 +111,63 @@ async function renderCloneLikeEdit(dbInbound: DBInbound) {
   await act(async () => {});
 }
 
+describe('InboundFormModal and a Telegram web proxy on a node', () => {
+  const nodes = [
+    {
+      id: 1,
+      name: 'edge',
+      kind: 'agent',
+      enable: true,
+      status: 'online',
+      decoy: { mode: 'template', domain: 'edge.example.com' },
+    },
+    { id: 2, name: 'bare', kind: 'agent', enable: true, status: 'online' },
+    { id: 3, name: 'master-like', kind: 'panel', enable: true, status: 'online' },
+  ] as never[];
+
+  async function openProxyForm() {
+    renderWithProviders(
+      <InboundFormModal
+        open
+        mode="add"
+        dbInbound={null}
+        dbInbounds={[]}
+        availableNodes={nodes}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    chooseProtocol('tproxy');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  it('offers the agent nodes, and not one whose decoy has no domain to serve it under', async () => {
+    await openProxyForm();
+
+    const options = listSelectOptions('nodeId');
+
+    expect(options).toContain('edge');
+    expect(options.some((o) => o.startsWith('bare') && o.includes('no decoy'))).toBe(true);
+    expect(options.some((o) => o.startsWith('master-like'))).toBe(false);
+  });
+
+  it('routes through Xray on this panel only, and says why on a node', async () => {
+    await openProxyForm();
+    fireEvent.click(screen.getByRole('tab', { name: 'Protocol' }));
+    expect(screen.getByText('Route through Xray')).toBeTruthy();
+
+    chooseSelectOption('nodeId', 'edge');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.queryByText('Route through Xray')).toBeNull();
+    expect(screen.getByText(/domain of its decoy/)).toBeTruthy();
+  });
+});
+
 describe('InboundFormModal', () => {
   it('field structure differs per protocol (not a vacuous snapshot loop)', async () => {
     renderModal();

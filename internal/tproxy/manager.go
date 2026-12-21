@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 )
 
@@ -102,13 +101,9 @@ func (inst Instance) secretsFingerprint() string {
 	return strings.Join(pairs, "|")
 }
 
-// InstanceFromInbound derives a desired Instance from a tproxy inbound,
-// mirroring internal/mtproto's InstanceFromInbound. Secret format validation
-// happens downstream in ensureMTProxyLocked, not here.
-func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
-	if ib == nil || ib.Protocol != model.Tproxy {
-		return Instance{}, false
-	}
+// InstanceFromSettings derives the Instance of a tproxy inbound from its settings. It takes no database model,
+// so that the node agent can link this package; secret formats are checked in ensureMTProxyLocked.
+func InstanceFromSettings(id int, tag, settings string) (Instance, bool) {
 	var parsed struct {
 		Clients []struct {
 			Email        string `json:"email"`
@@ -118,7 +113,7 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 		RouteThroughXray bool `json:"routeThroughXray"`
 		RouteXrayPort    int  `json:"routeXrayPort"`
 	}
-	if err := json.Unmarshal([]byte(ib.Settings), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(settings), &parsed); err != nil {
 		return Instance{}, false
 	}
 	clients := make([]ClientSecret, 0, len(parsed.Clients))
@@ -132,9 +127,9 @@ func InstanceFromInbound(ib *model.Inbound) (Instance, bool) {
 		return Instance{}, false
 	}
 	return Instance{
-		Id:               ib.Id,
+		Id:               id,
 		Clients:          clients,
-		Tag:              ib.Tag,
+		Tag:              tag,
 		RouteThroughXray: parsed.RouteThroughXray,
 		RouteXrayPort:    parsed.RouteXrayPort,
 	}, true

@@ -107,12 +107,14 @@ _openapi:
         address that the kernel backend cannot honor.
       url: '#whether-this-host-can-run-an-amneziawg-inbound-on-the-kernel-module-returns-ready-host-blocker-codes-roottoolsmodulenft-and-the-command-that-fixes-them-saving-an-inbound-also-checks-its-features-and-rejects-ipv6-port-forwarding-routethroughxray-or-a-pinned-listen-address-that-the-kernel-backend-cannot-honor'
     - depth: 2
-      title: Whether the engine of each enabled local Telegram web proxy (tproxy)
-        inbound runs, and why not when it does not. reason is noClients (no
-        client has a secret), noDomain (the reverse proxy has no domain), failed
-        (detail is the engine's own error) or notStarted (the panel has not
-        tried yet). Gathering it changes nothing.
-      url: '#whether-the-engine-of-each-enabled-local-telegram-web-proxy-tproxy-inbound-runs-and-why-not-when-it-does-not-reason-is-noclients-no-client-has-a-secret-nodomain-the-reverse-proxy-has-no-domain-failed-detail-is-the-engines-own-error-or-notstarted-the-panel-has-not-tried-yet-gathering-it-changes-nothing'
+      title: Whether the engine of each enabled Telegram web proxy (tproxy) inbound
+        runs, on this panel or on an agent node, and why not when it does not.
+        reason is noClients (no client has a secret), noDomain (the reverse
+        proxy has no domain), noDecoy (the node has no decoy with a domain),
+        failed (detail is the engine's own error), notStarted (not tried yet) or
+        nodeUnreported (the node has not reported it). Gathering it changes
+        nothing.
+      url: '#whether-the-engine-of-each-enabled-telegram-web-proxy-tproxy-inbound-runs-on-this-panel-or-on-an-agent-node-and-why-not-when-it-does-not-reason-is-noclients-no-client-has-a-secret-nodomain-the-reverse-proxy-has-no-domain-nodecoy-the-node-has-no-decoy-with-a-domain-failed-detail-is-the-engines-own-error-notstarted-not-tried-yet-or-nodeunreported-the-node-has-not-reported-it-gathering-it-changes-nothing'
     - depth: 2
       title: Return every protocol URL (vless://, vmess://, trojan://, ss://,
         hysteria://, mtproto) across all inbounds and all of their clients.
@@ -305,12 +307,14 @@ _openapi:
           and rejects IPv6, port forwarding, routeThroughXray, or a pinned
           listen address that the kernel backend cannot honor.
         id: whether-this-host-can-run-an-amneziawg-inbound-on-the-kernel-module-returns-ready-host-blocker-codes-roottoolsmodulenft-and-the-command-that-fixes-them-saving-an-inbound-also-checks-its-features-and-rejects-ipv6-port-forwarding-routethroughxray-or-a-pinned-listen-address-that-the-kernel-backend-cannot-honor
-      - content: Whether the engine of each enabled local Telegram web proxy (tproxy)
-          inbound runs, and why not when it does not. reason is noClients (no
-          client has a secret), noDomain (the reverse proxy has no domain),
-          failed (detail is the engine's own error) or notStarted (the panel has
-          not tried yet). Gathering it changes nothing.
-        id: whether-the-engine-of-each-enabled-local-telegram-web-proxy-tproxy-inbound-runs-and-why-not-when-it-does-not-reason-is-noclients-no-client-has-a-secret-nodomain-the-reverse-proxy-has-no-domain-failed-detail-is-the-engines-own-error-or-notstarted-the-panel-has-not-tried-yet-gathering-it-changes-nothing
+      - content: Whether the engine of each enabled Telegram web proxy (tproxy) inbound
+          runs, on this panel or on an agent node, and why not when it does not.
+          reason is noClients (no client has a secret), noDomain (the reverse
+          proxy has no domain), noDecoy (the node has no decoy with a domain),
+          failed (detail is the engine's own error), notStarted (not tried yet)
+          or nodeUnreported (the node has not reported it). Gathering it changes
+          nothing.
+        id: whether-the-engine-of-each-enabled-telegram-web-proxy-tproxy-inbound-runs-on-this-panel-or-on-an-agent-node-and-why-not-when-it-does-not-reason-is-noclients-no-client-has-a-secret-nodomain-the-reverse-proxy-has-no-domain-nodecoy-the-node-has-no-decoy-with-a-domain-failed-detail-is-the-engines-own-error-notstarted-not-tried-yet-or-nodeunreported-the-node-has-not-reported-it-gathering-it-changes-nothing
       - content: Return every protocol URL (vless://, vmess://, trojan://, ss://,
           hysteria://, mtproto) across all inbounds and all of their clients.
           Links are rendered through the subscription engine, so the configured

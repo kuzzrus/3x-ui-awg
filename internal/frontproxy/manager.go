@@ -28,7 +28,7 @@ type Options struct {
 	// SNITargets maps a ClientHello SNI to a loopback "host:port" its raw
 	// bytes get spliced to instead of TLS termination here; see sni_relay.go.
 	SNITargets map[string]string
-	// DecoyOnly serves the decoy for every path, for a host with no panel to route to.
+	// DecoyOnly is for a host with no panel to route to: the decoy, and the Telegram relay when Routing names one.
 	DecoyOnly bool
 }
 
@@ -186,12 +186,14 @@ func (m *Manager) IsRunning() bool {
 	return m.server != nil
 }
 
-// handlerFor is what a listener with these options serves: the routed panel, or only the decoy.
+// handlerFor is what a listener with these options serves. Without a panel only the Telegram relay is routed
+// beside the decoy, so no panel or subscription path can open on a host that has none.
 func handlerFor(opts Options) http.Handler {
+	routing := opts.Routing
 	if opts.DecoyOnly {
-		return newDecoyHandler(opts.Decoy)
+		routing = Config{TproxyTarget: routing.TproxyTarget, TproxyCapabilities: routing.TproxyCapabilities}
 	}
-	return newHandler(opts.Routing, opts.Decoy)
+	return newHandler(routing, opts.Decoy)
 }
 
 // newHandler dispatches each request to the panel, the subscription server,

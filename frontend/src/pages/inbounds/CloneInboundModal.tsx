@@ -5,7 +5,7 @@ import { Modal, Select, Typography, message } from 'antd';
 import { HttpUtil } from '@/utils';
 import { SelectAllClearButtons, selectTagRender } from '@/components/form';
 import { buildClonePayload, pickClonePort } from '@/lib/xray/inbound-clone';
-import { nodeHostsProtocol } from '@/lib/xray/node-protocols';
+import { nodeHostsProtocol, nodeLacksDecoy } from '@/lib/xray/node-protocols';
 import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import type { DBInbound } from '@/models/dbinbound';
 
@@ -40,14 +40,17 @@ export default function CloneInboundModal({
       { value: LOCAL_PANEL, label: t('pages.inbounds.localPanel'), disabled: false },
       ...(nodes || [])
         .filter((n) => n.enable && nodeHostsProtocol(dbInbound?.protocol ?? '', n.kind))
-        .map((n) => ({
-          value: n.id,
-          // Only online nodes are deployable targets: nodes report `unknown`
-          // until their first heartbeat, and the backend refuses any status
-          // other than online.
-          label: `${n.name}${n.status === 'online' ? '' : ` (${n.status || 'offline'})`}`,
-          disabled: n.status !== 'online',
-        })),
+        .map((n) => {
+          // Only online nodes are deployable targets: nodes report `unknown` until their first heartbeat.
+          const noDecoy = nodeLacksDecoy(dbInbound?.protocol ?? '', n);
+          const offline = n.status === 'online' ? '' : ` (${n.status || 'offline'})`;
+          const bare = noDecoy ? ` (${t('pages.inbounds.nodeNoDecoy')})` : '';
+          return {
+            value: n.id,
+            label: `${n.name}${offline}${bare}`,
+            disabled: n.status !== 'online' || noDecoy,
+          };
+        }),
     ],
     [nodes, dbInbound?.protocol, t],
   );
@@ -67,7 +70,11 @@ export default function CloneInboundModal({
     if (open && dbInbound) {
       const src = dbInbound.nodeId ?? LOCAL_PANEL;
       const srcNode = (nodes || []).find((n) => n.id === src);
-      const selectable = !!srcNode && !!srcNode.enable && srcNode.status === 'online';
+      const selectable =
+        !!srcNode &&
+        !!srcNode.enable &&
+        srcNode.status === 'online' &&
+        !nodeLacksDecoy(dbInbound.protocol, srcNode);
       setTargets([selectable ? src : LOCAL_PANEL]);
     }
   }

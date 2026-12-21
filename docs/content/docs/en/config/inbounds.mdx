@@ -79,7 +79,7 @@ The inbound editor accepts these protocols:
 | **MTProto**            | Telegram MTProto proxy, served by a bundled `mtg` process (not Xray).    |
 | **TUIC**               | QUIC-based proxy protocol (v5), served by an in-process native Go server. See [TUIC](/docs/config/tuic). |
 | **NaiveProxy**         | HTTPS forward proxy that looks like an ordinary website, served by a managed Caddy process (not Xray) on its own domain. See [NaiveProxy](/docs/config/naiveproxy). |
-| **tproxy**             | Telegram web proxy (`tg://webproxy` links), served by a bundled `tproxy-server` relay and MTProxy engine (not Xray); `linux/amd64` only. |
+| **tproxy**             | Telegram web proxy (`tg://webproxy` links), served by a bundled `tproxy-server` relay and MTProxy engine (not Xray), on this panel or an [agent node](/docs/operations/multi-node#telegram-web-proxy-on-an-agent-node); `linux/amd64` only. |
 | **MASQUE**             | CONNECT-IP tunnel over HTTP/3 or HTTP/2, always behind TLS; delivered to clients as a `masque://` share link or through the JSON subscription. See [MASQUE](/docs/config/masque). |
 
 <Callout type="info">
@@ -102,8 +102,9 @@ The inbound editor accepts these protocols:
   Xray outbound is not checked, because that is not the route its connections take.
   The inbounds list tags each such inbound **Engine running** or **Engine
   stopped**, and the second one says why when you point at it: no client has a
-  secret, the reverse proxy has no domain, the route to Telegram is cut, or the
-  error that the engine itself gave.
+  secret, the reverse proxy (or the decoy of the node) has no domain, the route to
+  Telegram is cut, the node has not reported yet, or the error that the engine
+  itself gave.
 </Callout>
 
 ## Copy Mixed proxy links

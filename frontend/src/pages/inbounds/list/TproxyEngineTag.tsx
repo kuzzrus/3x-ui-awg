@@ -6,7 +6,9 @@ import type { TproxyEngine } from '@/api/queries/useTproxyEnginesQuery';
 const REASON_TEXT: Record<string, string> = {
   noClients: 'pages.inbounds.tproxyEngine.noClients',
   noDomain: 'pages.inbounds.tproxyEngine.noDomain',
+  noDecoy: 'pages.inbounds.tproxyEngine.noDecoy',
   notStarted: 'pages.inbounds.tproxyEngine.notStarted',
+  nodeUnreported: 'pages.inbounds.tproxyEngine.nodeUnreported',
 };
 
 interface TproxyEngineTagProps {
@@ -15,7 +17,7 @@ interface TproxyEngineTagProps {
 
 // An engine with no client is stopped by design, one that is only about to start is not yet a failure.
 function stoppedColor(reason: string | undefined): string | undefined {
-  if (reason === 'notStarted') return 'orange';
+  if (reason === 'notStarted' || reason === 'nodeUnreported') return 'orange';
   if (reason === 'noClients') return undefined;
   return 'red';
 }

@@ -117,12 +117,14 @@ func TestWireFieldNames(t *testing.T) {
 				CpuPct: 1.5, MemPct: 2.5, UptimeSecs: 3, NetUp: 4, NetDown: 5,
 				Sidecars: []SidecarState{{Name: SidecarTor, State: SidecarRunning, Message: "Bootstrapped 100%"}},
 				Decoy:    DecoyState{State: DecoyStateRunning, Cert: DecoyCertObtained, CertNotAfter: 9},
+				Tproxy:   []TproxyEngine{{InboundID: 5, Running: true}},
 			},
 			`{"agentVersion":"v1","hostname":"h","guid":"g","configRevision":"r",` +
 				`"xrayVersion":"26.1.1","xrayState":"error","xrayError":"e",` +
 				`"cpuPct":1.5,"memPct":2.5,"uptimeSecs":3,"netUp":4,"netDown":5,` +
 				`"sidecars":[{"name":"tor","state":"running","message":"Bootstrapped 100%"}],` +
-				`"decoy":{"state":"running","cert":"obtained","certNotAfter":9}}`,
+				`"decoy":{"state":"running","cert":"obtained","certNotAfter":9},` +
+				`"tproxy":[{"inboundId":5,"running":true}]}`,
 		},
 		{
 			"stats",
@@ -135,12 +137,23 @@ func TestWireFieldNames(t *testing.T) {
 				SidecarsRevision: "s",
 				DecoyRevision:    "d",
 				DecoySites:       []string{siteDigest},
+				TproxyRevision:   "t",
 			},
 			`{"configRevision":"r","xrayStartedAt":7,"inbounds":{"in-1":{"up":1,"down":2}},` +
 				`"users":{"a@x":{"up":3,"down":4}},"online":["a@x"],"sidecarsRevision":"s","decoyRevision":"d",` +
-				`"decoySites":["` + siteDigest + `"]}`,
+				`"decoySites":["` + siteDigest + `"],"tproxyRevision":"t"}`,
 		},
 		{"sidecars spec", SidecarsSpec{Enabled: []string{SidecarTor}}, `{"enabled":["tor"]}`},
+		{
+			"tproxy spec",
+			TproxySpec{Inbounds: []TproxyInbound{{Id: 5, Tag: "tg", Clients: []TproxyClient{{Name: "a@x", Secret: "s"}}}}},
+			`{"inbounds":[{"id":5,"tag":"tg","clients":[{"name":"a@x","secret":"s"}]}]}`,
+		},
+		{
+			"tproxy",
+			Tproxy{Revision: "r", Engines: []TproxyEngine{{InboundID: 5, Error: "no domain"}}},
+			`{"revision":"r","engines":[{"inboundId":5,"running":false,"error":"no domain"}]}`,
+		},
 		{
 			"decoy",
 			Decoy{

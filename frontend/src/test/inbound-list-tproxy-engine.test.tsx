@@ -133,10 +133,16 @@ describe('the inbounds list and the engine of a Telegram web proxy inbound', () 
     expect(rowOf(second)).toContain('second');
   });
 
+  it('tags an inbound on a node with what its agent last said', async () => {
+    serve([{ inboundId: 3, running: false, reason: 'nodeUnreported' }]);
+    renderList([row({ nodeId: 2 })]);
+
+    expect(await screen.findByText('Engine stopped')).toBeTruthy();
+  });
+
   it.each([
     ['there is no tproxy inbound', [row({ protocol: 'vless' })]],
     ['the tproxy inbound is off', [row({ enable: false })]],
-    ['the tproxy inbound lives on a node', [row({ nodeId: 2 })]],
   ])('does not ask for engines when %s', async (_why, rows) => {
     const get = serve([{ inboundId: 3, running: true }]);
     renderList(rows);

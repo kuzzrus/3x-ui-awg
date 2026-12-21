@@ -1052,6 +1052,14 @@ type NodeDecoy struct {
 	Port     int    `json:"port" example:"7443"`
 }
 
+// DecoyDomain is the name the decoy of an agent node is served under, empty while it has none.
+func (n *Node) DecoyDomain() string {
+	if n == nil || n.Decoy.Mode == "" {
+		return ""
+	}
+	return n.Decoy.Domain
+}
+
 // NodeDecoyState is how the decoy of an agent node stood when the agent last reported: off, starting, running or
 // failed, where its certificate stood, and the name that signs in to its AdGuard Home once that is installed.
 type NodeDecoyState struct {

@@ -140,9 +140,11 @@ it can, with a restart when it must) and reports status and traffic back. The no
 keeps serving from its last good config while the master is down, and a config that
 does not start is rolled back.
 
-An agent node runs Xray-native inbounds only (VLESS, VMess, Trojan, Shadowsocks,
-Hysteria, WireGuard). Protocols that need a sidecar on the node (MTProto, AmneziaWG,
-TUIC, tproxy, NaiveProxy) stay on full-panel nodes.
+An agent node runs Xray-native inbounds (VLESS, VMess, Trojan, Shadowsocks,
+Hysteria, WireGuard) and, as the one exception, the
+[Telegram web proxy](#telegram-web-proxy-on-an-agent-node), which the agent serves itself.
+The other protocols that need a sidecar (MTProto, AmneziaWG, TUIC) go to full-panel nodes
+only, and NaiveProxy runs on the panel's own host.
 
 <Steps>
 
@@ -340,6 +342,23 @@ spare. An agent from before this setting reports that it is too old to take it u
   The decoy of a node is its own. It has nothing to do with the reverse proxy of the panel, which serves
   the panel itself, and both can run at once on different hosts.
 </Callout>
+
+### Telegram web proxy on an agent node
+
+A **tproxy** inbound can be deployed to an agent node: pick the node in the inbound's **Deploy to**
+field. The agent runs the relay and the MTProxy engines itself, beside Xray, and needs:
+
+- a **decoy with a domain** on the node, since the proxy is reached through it and the links of the
+  clients name that domain (a node without one cannot be picked);
+- something on port 443 of the node that reaches the decoy, such as a REALITY inbound whose target is
+  the decoy's address, which the inbound form fills in;
+- an x86-64 Linux server with `nft` (nftables), and the two programs of the proxy, which the agent's
+  installer puts beside Xray. Update an agent that was installed before this.
+
+The node is sent the clients that can connect, so a client that is switched off or expired is left out
+within seconds. The inbounds list tags the inbound **Engine running** or **Engine stopped**, with the
+reason on hover. The engine counts no traffic per client, so none is added to their usage, and the panel
+shows no online mark for a proxy on a node. Routing through Xray is not available on a node.
 
 ## Managed hosts
 

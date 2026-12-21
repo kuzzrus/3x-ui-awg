@@ -1447,14 +1447,26 @@ func (s *SubService) genTproxyLink(inbound *model.Inbound, email string) string 
 	if err != nil {
 		return ""
 	}
-	hostname, err := s.settingService.GetFrontProxyDomain()
-	if err != nil || hostname == "" {
+	hostname := s.tproxyDomainOf(inbound)
+	if hostname == "" {
 		return ""
 	}
 	return buildLinkWithParams("tg://webproxy", map[string]string{
 		"server": hostname,
 		"secret": secret,
 	}, "")
+}
+
+// tproxyDomainOf is the name a link of inbound connects to: the reverse proxy of this panel, or the decoy of its node.
+func (s *SubService) tproxyDomainOf(inbound *model.Inbound) string {
+	if inbound.NodeID != nil {
+		return s.nodesByID[*inbound.NodeID].DecoyDomain()
+	}
+	hostname, err := s.settingService.GetFrontProxyDomain()
+	if err != nil {
+		return ""
+	}
+	return hostname
 }
 
 // naiveProxyDefaultPublicPort is where NaiveProxy clients connect unless the

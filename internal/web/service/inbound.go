@@ -1681,7 +1681,7 @@ func tproxyRoutesThroughXray(inbound *model.Inbound) bool {
 // routed-but-portless inbound), differing only in which package's
 // FreeLocalPort allocates the port. See internal/web/service/xray.go's
 // injectTproxyEgress for the other half (config generation) and
-// internal/tproxy/manager.go's InstanceFromInbound for the third
+// internal/tproxy/manager.go's InstanceFromSettings for the third
 // (nftables egress redirect) -- all three read these same two keys
 // independently from the same stored settings.
 func (s *InboundService) normalizeTproxyXrayPort(inbound *model.Inbound, oldSettings string) error {
@@ -1757,6 +1757,9 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	}
 	s.normalizeMtprotoSecret(inbound)
 	if err := s.normalizeMtprotoXrayPort(inbound, ""); err != nil {
+		return inbound, false, err
+	}
+	if err := checkNodeTproxyRouting(inbound); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeTproxyXrayPort(inbound, ""); err != nil {
@@ -2563,6 +2566,9 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	oldProtocol := oldInbound.Protocol
 	oldRouted := sidecarRoutesThroughXray(oldInbound)
 	if err := s.normalizeMtprotoXrayPort(inbound, oldInbound.Settings); err != nil {
+		return inbound, false, err
+	}
+	if err := checkNodeTproxyRouting(inbound); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeTproxyXrayPort(inbound, oldInbound.Settings); err != nil {

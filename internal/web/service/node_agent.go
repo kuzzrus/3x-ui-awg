@@ -29,7 +29,13 @@ func (s *NodeService) probeAgent(ctx context.Context, n *model.Node, proxyURL st
 	}
 	if err != nil {
 		patch.LastError = err.Error()
+		if n.Id > 0 {
+			noteAgentTproxyEngines(n.Id, nil)
+		}
 		return patch, err
+	}
+	if n.Id > 0 {
+		noteAgentTproxyEngines(n.Id, status.Tproxy)
 	}
 	patch.XrayVersion = status.XrayVersion
 	patch.PanelVersion = status.AgentVersion

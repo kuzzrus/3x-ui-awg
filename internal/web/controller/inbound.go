@@ -327,8 +327,8 @@ func (a *InboundController) getAmneziaWGKernelReadiness(c *gin.Context) {
 	jsonObj(c, amneziawgkern.HostReadiness(), nil)
 }
 
-// getTproxyEngines reports whether the engine of each enabled local tproxy inbound runs, and why not when it does not,
-// for the inbounds list. Gathering it changes nothing.
+// getTproxyEngines reports whether the engine of each enabled tproxy inbound runs, and why not when it does not, for
+// the inbounds list. Gathering it changes nothing.
 func (a *InboundController) getTproxyEngines(c *gin.Context) {
 	hostname, err := a.settingService.GetFrontProxyDomain()
 	if err != nil {
