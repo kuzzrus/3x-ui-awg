@@ -110,11 +110,13 @@ func (g *guardHost) Run(ctx context.Context) {
 	}
 }
 
-func (g *guardHost) hostFirewall(ctx context.Context) hostfw.Status {
+// hostFirewall is what the host's firewall was last read to be. Not under the request's context: a request that
+// went away would leave "unreadable" behind, kept for everyone who asks next.
+func (g *guardHost) hostFirewall() hostfw.Status {
 	g.detectMu.Lock()
 	defer g.detectMu.Unlock()
 	if time.Since(g.detectAt) >= hostFirewallKept {
-		g.detected, g.detectAt = detectHostFirewall(ctx), time.Now()
+		g.detected, g.detectAt = detectHostFirewall(context.Background()), time.Now()
 	}
 	return g.detected
 }
@@ -134,7 +136,7 @@ func (g *guardHost) status(ctx context.Context, probe []portguard.Port) (agentpr
 		SSHAnswering: listOf(g.verdicts.Answering(open, sshVerdictKept, g.mgr.SSHAnswering)),
 		AgentPort:    g.listen,
 		LeaseSeconds: int(portguard.LeaseWindow / time.Second),
-		Firewall:     g.hostFirewall(ctx),
+		Firewall:     g.hostFirewall(),
 	}
 	// A host that cannot be asked has not said that the rules are gone, so only a clear no counts.
 	if out.Available && len(st.Closed) > 0 {

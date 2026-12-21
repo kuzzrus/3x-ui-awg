@@ -277,7 +277,8 @@ master reaches the agent on can never be closed; a node that dials the master ha
 the candidates, the ports of the node's enabled inbounds and the agent's own port, and asks the agent for the rest each time the
 page is opened; an agent from before the endpoint answers 404 and is reported as too old. Locked out of something on the node,
 run `/usr/local/x-ui-agent/x-ui-agent -open-closed-ports` as root: it forgets the closed ports and removes the table, and needs
-neither the master nor the pairing bundle. Uninstalling the agent removes the table too.
+neither the master nor the pairing bundle. Uninstalling the agent removes the table too, and any port 80 rule of its
+own that a cut-off certificate attempt left in `ufw`.
 
 ### Geo files
 

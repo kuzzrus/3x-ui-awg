@@ -291,6 +291,15 @@ install_agent() {
     echo "Status: systemctl status x-ui-agent    Logs: journalctl -u x-ui-agent -f"
 }
 
+# A certificate attempt that was cut off leaves the agent's hole in ufw, with no agent left to take it out.
+remove_certificate_rules() {
+    local PATH="$PATH:/usr/sbin:/sbin" port
+    command -v ufw > /dev/null 2>&1 || return 0
+    for port in $(LC_ALL=C ufw show added 2> /dev/null | sed -n "s|^ufw allow \([0-9]*/tcp\) comment 'x-ui acme [0-9]*'\$|\1|p"); do
+        ufw --force delete allow "$port" > /dev/null 2>&1 || true
+    done
+}
+
 uninstall_agent() {
     local answer
     if [[ $assume_yes -eq 0 ]]; then
@@ -301,6 +310,7 @@ uninstall_agent() {
     systemctl disable --now x-ui-agent 2> /dev/null || true
     # The ports the agent closed stay closed without it, so its firewall table goes with it.
     PATH="$PATH:/usr/sbin:/sbin" nft delete table inet x_ui_agent_portguard > /dev/null 2>&1 || true
+    remove_certificate_rules
     rm -f "$UNIT_FILE"
     systemctl daemon-reload
     rm -rf "$INSTALL_DIR" "$STATE_DIR" "$LOG_DIR"

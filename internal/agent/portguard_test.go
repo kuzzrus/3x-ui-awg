@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/hostfw"
 	"github.com/mhsanaei/3x-ui/v3/internal/portguard"
 )
 
@@ -212,6 +213,25 @@ func runGuard(t *testing.T, g *guardHost) {
 		cancel()
 		<-done
 	})
+}
+
+// What was read of the firewall is kept, so a request that is gone by then must not decide what is read.
+func TestGuardReadsTheFirewallWhateverBecomesOfTheRequest(t *testing.T) {
+	previous := detectHostFirewall
+	detectHostFirewall = func(ctx context.Context) hostfw.Status {
+		return hostfw.Status{Managers: []string{}, Readable: ctx.Err() == nil}
+	}
+	t.Cleanup(func() { detectHostFirewall = previous })
+	s := newServerFixture(t)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, err := s.server.guard.status(gone, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Firewall.Readable {
+		t.Error("a request that was gone left the firewall unreadable")
+	}
 }
 
 // The kernel forgets the rules at a reboot, so the agent puts them back from what it kept.
