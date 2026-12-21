@@ -118,9 +118,9 @@ var (
 	portGuardLoaded    = portguard.NftFirewall{}.Loaded
 )
 
-// realDetectHostFirewall reads the firewall of the host, leaving out the table that the guard itself keeps.
+// realDetectHostFirewall reads the firewall of the host, leaving out the tables that the guard and an agent keep.
 func realDetectHostFirewall(ctx context.Context) hostfw.Status {
-	return hostfw.Detect(ctx, hostfw.ExecRunner, portguard.TableName)
+	return hostfw.Detect(ctx, hostfw.ExecRunner, portguard.TableName, portguard.AgentTableName)
 }
 
 // hostFirewall is the firewall of the host, read again once hostFirewallTTL has passed.
@@ -198,29 +198,67 @@ func (s *PortGuardService) Confirm() error { return PortGuard().Confirm() }
 // Rollback undoes the change that waits to be confirmed.
 func (s *PortGuardService) Rollback(ctx context.Context) error { return PortGuard().Rollback(ctx) }
 
+// portCandidates collects the ports that services listen on, one row for each port and transport.
+type portCandidates struct {
+	closed, protected []portguard.Port
+	rows              []PortGuardCandidate
+}
+
+func (p *portCandidates) add(c PortGuardCandidate) {
+	c.Closed = slices.Contains(p.closed, c.Port)
+	c.Protected = slices.Contains(p.protected, c.Port)
+	if i := slices.IndexFunc(p.rows, func(o PortGuardCandidate) bool { return o.Port == c.Port }); i >= 0 {
+		p.rows[i].Label += ", " + c.Label
+		p.rows[i].Loopback = p.rows[i].Loopback && c.Loopback
+		p.rows[i].ViaFrontProxy = p.rows[i].ViaFrontProxy || c.ViaFrontProxy
+		return
+	}
+	p.rows = append(p.rows, c)
+}
+
+// addInbound adds the ports an inbound listens on, for each transport it takes.
+func (p *portCandidates) addInbound(row model.Inbound, viaFrontProxy bool) {
+	bits := inboundTransports(row.Protocol, row.StreamSettings, row.Settings)
+	label := fmt.Sprintf("%s (%s)", row.Remark, row.Protocol)
+	if row.Remark == "" {
+		label = fmt.Sprintf("%s (%s)", row.Tag, row.Protocol)
+	}
+	for _, t := range []struct {
+		bit   transportBits
+		proto portguard.Proto
+	}{{transportTCP, portguard.TCP}, {transportUDP, portguard.UDP}} {
+		if bits&t.bit != 0 && row.Port > 0 {
+			p.add(PortGuardCandidate{
+				Port: portguard.Port{Number: row.Port, Proto: t.proto}, Label: label, InboundID: row.Id,
+				ViaFrontProxy: viaFrontProxy, Loopback: listensOnLoopbackOnly(row.Listen),
+			})
+		}
+	}
+}
+
+// sorted is the rows by port and then transport.
+func (p *portCandidates) sorted() []PortGuardCandidate {
+	slices.SortFunc(p.rows, func(a, b PortGuardCandidate) int {
+		if a.Number != b.Number {
+			return a.Number - b.Number
+		}
+		return strings.Compare(string(a.Proto), string(b.Proto))
+	})
+	return p.rows
+}
+
 // candidates lists the TCP and UDP ports of the panel, the subscription server and the enabled inbounds of this host.
 func (s *PortGuardService) candidates(closed, protected []portguard.Port) ([]PortGuardCandidate, error) {
-	var out []PortGuardCandidate
-	add := func(c PortGuardCandidate) {
-		c.Closed = slices.Contains(closed, c.Port)
-		c.Protected = slices.Contains(protected, c.Port)
-		if i := slices.IndexFunc(out, func(o PortGuardCandidate) bool { return o.Port == c.Port }); i >= 0 {
-			out[i].Label += ", " + c.Label
-			out[i].Loopback = out[i].Loopback && c.Loopback
-			out[i].ViaFrontProxy = out[i].ViaFrontProxy || c.ViaFrontProxy
-			return
-		}
-		out = append(out, c)
-	}
+	out := &portCandidates{closed: closed, protected: protected}
 
 	if port, err := s.SettingService.GetListenPort(); err == nil && port > 0 {
 		listen, _ := s.SettingService.GetListen()
-		add(PortGuardCandidate{Port: portguard.Port{Number: port, Proto: portguard.TCP}, Label: "panel", Loopback: listensOnLoopbackOnly(listen)})
+		out.add(PortGuardCandidate{Port: portguard.Port{Number: port, Proto: portguard.TCP}, Label: "panel", Loopback: listensOnLoopbackOnly(listen)})
 	}
 	if enabled, _ := s.SettingService.GetSubEnable(); enabled {
 		if port, err := s.SettingService.GetSubPort(); err == nil && port > 0 {
 			listen, _ := s.SettingService.GetSubListen()
-			add(PortGuardCandidate{Port: portguard.Port{Number: port, Proto: portguard.TCP}, Label: "subscription", Loopback: listensOnLoopbackOnly(listen)})
+			out.add(PortGuardCandidate{Port: portguard.Port{Number: port, Proto: portguard.TCP}, Label: "subscription", Loopback: listensOnLoopbackOnly(listen)})
 		}
 	}
 
@@ -237,30 +275,9 @@ func (s *PortGuardService) candidates(closed, protected []portguard.Port) ([]Por
 		return nil, err
 	}
 	for _, row := range rows {
-		bits := inboundTransports(row.Protocol, row.StreamSettings, row.Settings)
-		label := fmt.Sprintf("%s (%s)", row.Remark, row.Protocol)
-		if row.Remark == "" {
-			label = fmt.Sprintf("%s (%s)", row.Tag, row.Protocol)
-		}
-		for _, t := range []struct {
-			bit   transportBits
-			proto portguard.Proto
-		}{{transportTCP, portguard.TCP}, {transportUDP, portguard.UDP}} {
-			if bits&t.bit != 0 && row.Port > 0 {
-				add(PortGuardCandidate{
-					Port: portguard.Port{Number: row.Port, Proto: t.proto}, Label: label, InboundID: row.Id,
-					ViaFrontProxy: routed[row.Id], Loopback: listensOnLoopbackOnly(row.Listen),
-				})
-			}
-		}
+		out.addInbound(row, routed[row.Id])
 	}
-	slices.SortFunc(out, func(a, b PortGuardCandidate) int {
-		if a.Number != b.Number {
-			return a.Number - b.Number
-		}
-		return strings.Compare(string(a.Proto), string(b.Proto))
-	})
-	return out, nil
+	return out.sorted(), nil
 }
 
 // listensOnLoopbackOnly is true for a listen address that only this host reaches, and for a unix socket.
@@ -279,40 +296,20 @@ func listensOnLoopbackOnly(listen string) bool {
 // change waits, and a probe is a connection to a service of the admin's.
 const sshVerdictKept = time.Minute
 
-type sshVerdict struct {
-	answers bool
-	at      time.Time
-}
-
-var (
-	sshVerdictsMu sync.Mutex
-	sshVerdicts   = map[portguard.Port]sshVerdict{}
-)
+var sshVerdicts portguard.SSHVerdicts
 
 // markSSHAnswering marks the candidates where sshd answers as protected, which sshd_config may not say, so that the page shows what Plan
 // would refuse. A closed row is left alone, or the admin could not untick it to open the port, and every Apply would be refused.
 func markSSHAnswering(candidates []PortGuardCandidate) {
-	var due []portguard.Port
-	sshVerdictsMu.Lock()
+	var open []portguard.Port
 	for _, c := range candidates {
-		if !c.Closed && time.Since(sshVerdicts[c.Port].at) >= sshVerdictKept {
-			due = append(due, c.Port)
+		if !c.Closed {
+			open = append(open, c.Port)
 		}
 	}
-	sshVerdictsMu.Unlock()
-
-	var found []portguard.Port
-	if len(due) > 0 {
-		found = PortGuard().SSHAnswering(due)
-	}
-
-	sshVerdictsMu.Lock()
-	defer sshVerdictsMu.Unlock()
-	for _, p := range due {
-		sshVerdicts[p] = sshVerdict{answers: slices.Contains(found, p), at: time.Now()}
-	}
+	found := sshVerdicts.Answering(open, sshVerdictKept, PortGuard().SSHAnswering)
 	for i, c := range candidates {
-		if !c.Closed && sshVerdicts[c.Port].answers {
+		if !c.Closed && slices.Contains(found, c.Port) {
 			candidates[i].Protected = true
 		}
 	}

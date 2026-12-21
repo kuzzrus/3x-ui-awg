@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/op/go-logging"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/hostfw"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 )
 
@@ -30,6 +32,10 @@ func TestMain(m *testing.M) {
 
 	readySettle = 50 * time.Millisecond
 	superviseEvery = 50 * time.Millisecond
+	// No test reads or changes the firewall of the machine it runs on.
+	newGuardFirewall = func() guardFirewall { return &memFirewall{} }
+	newHostOpener = func() certOpener { return noOpener{} }
+	detectHostFirewall = func(context.Context) hostfw.Status { return hostfw.Status{Managers: []string{}} }
 	dir, err := os.MkdirTemp("", "agent-test-log")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

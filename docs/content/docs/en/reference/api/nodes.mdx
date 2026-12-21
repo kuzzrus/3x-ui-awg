@@ -152,6 +152,33 @@ _openapi:
         before the endpoint is reported as too old.
       url: '#set-the-account-that-signs-in-to-the-adguard-home-an-agent-node-runs-for-its-decoy-the-agent-restarts-adguard-home-and-keeps-only-a-hash-of-the-password-and-the-panel-keeps-none-so-the-caller-has-to-save-it-a-node-whose-adguard-home-is-not-installed-yet-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old'
     - depth: 2
+      title: "The ports closed in the firewall of an agent node, read from its agent:
+        the same object as GET /panel/api/xray/portguard, with the ports of the
+        node's enabled inbounds and of the agent as candidates. The ports that
+        can never be closed are the SSH ports, 443/tcp and the port the panel
+        reaches the agent on. A panel node is refused, and an agent from before
+        the endpoint is reported as too old."
+      url: '#the-ports-closed-in-the-firewall-of-an-agent-node-read-from-its-agent-the-same-object-as-get-panelapixrayportguard-with-the-ports-of-the-nodes-enabled-inbounds-and-of-the-agent-as-candidates-the-ports-that-can-never-be-closed-are-the-ssh-ports-443tcp-and-the-port-the-panel-reaches-the-agent-on-a-panel-node-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old'
+    - depth: 2
+      title: 'Say what closing exactly these ports on an agent node would do, and
+        change nothing: the same answer as POST /panel/api/xray/portguard/plan.'
+      url: '#say-what-closing-exactly-these-ports-on-an-agent-node-would-do-and-change-nothing-the-same-answer-as-post-panelapixrayportguardplan'
+    - depth: 2
+      title: 'Close exactly these ports in the firewall of an agent node. The agent
+        keeps the lease: a change that closes a port that was not closed before
+        is rolled back after 2 minutes unless it is confirmed, even if the panel
+        can no longer reach the node. Answers with the same object as the
+        status.'
+      url: '#close-exactly-these-ports-in-the-firewall-of-an-agent-node-the-agent-keeps-the-lease-a-change-that-closes-a-port-that-was-not-closed-before-is-rolled-back-after-2-minutes-unless-it-is-confirmed-even-if-the-panel-can-no-longer-reach-the-node-answers-with-the-same-object-as-the-status'
+    - depth: 2
+      title: Keep the change of an agent node's closed ports that waits to be
+        confirmed. Answers with the same object as the status.
+      url: '#keep-the-change-of-an-agent-nodes-closed-ports-that-waits-to-be-confirmed-answers-with-the-same-object-as-the-status'
+    - depth: 2
+      title: Undo the change of an agent node's closed ports that waits to be
+        confirmed, at once. Answers with the same object as the status.
+      url: '#undo-the-change-of-an-agent-nodes-closed-ports-that-waits-to-be-confirmed-at-once-answers-with-the-same-object-as-the-status'
+    - depth: 2
       title: 'Read the shared routing rules this panel keeps on its selected nodes.
         rules is the list as edited, including disabled rules and comments. hash
         names the enabled rules: a node is in sync when its routingHash equals
@@ -293,6 +320,29 @@ _openapi:
           it. A node whose AdGuard Home is not installed yet is refused, and an
           agent from before the endpoint is reported as too old.
         id: set-the-account-that-signs-in-to-the-adguard-home-an-agent-node-runs-for-its-decoy-the-agent-restarts-adguard-home-and-keeps-only-a-hash-of-the-password-and-the-panel-keeps-none-so-the-caller-has-to-save-it-a-node-whose-adguard-home-is-not-installed-yet-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old
+      - content: "The ports closed in the firewall of an agent node, read from its
+          agent: the same object as GET /panel/api/xray/portguard, with the
+          ports of the node's enabled inbounds and of the agent as candidates.
+          The ports that can never be closed are the SSH ports, 443/tcp and the
+          port the panel reaches the agent on. A panel node is refused, and an
+          agent from before the endpoint is reported as too old."
+        id: the-ports-closed-in-the-firewall-of-an-agent-node-read-from-its-agent-the-same-object-as-get-panelapixrayportguard-with-the-ports-of-the-nodes-enabled-inbounds-and-of-the-agent-as-candidates-the-ports-that-can-never-be-closed-are-the-ssh-ports-443tcp-and-the-port-the-panel-reaches-the-agent-on-a-panel-node-is-refused-and-an-agent-from-before-the-endpoint-is-reported-as-too-old
+      - content: 'Say what closing exactly these ports on an agent node would do, and
+          change nothing: the same answer as POST
+          /panel/api/xray/portguard/plan.'
+        id: say-what-closing-exactly-these-ports-on-an-agent-node-would-do-and-change-nothing-the-same-answer-as-post-panelapixrayportguardplan
+      - content: 'Close exactly these ports in the firewall of an agent node. The agent
+          keeps the lease: a change that closes a port that was not closed
+          before is rolled back after 2 minutes unless it is confirmed, even if
+          the panel can no longer reach the node. Answers with the same object
+          as the status.'
+        id: close-exactly-these-ports-in-the-firewall-of-an-agent-node-the-agent-keeps-the-lease-a-change-that-closes-a-port-that-was-not-closed-before-is-rolled-back-after-2-minutes-unless-it-is-confirmed-even-if-the-panel-can-no-longer-reach-the-node-answers-with-the-same-object-as-the-status
+      - content: Keep the change of an agent node's closed ports that waits to be
+          confirmed. Answers with the same object as the status.
+        id: keep-the-change-of-an-agent-nodes-closed-ports-that-waits-to-be-confirmed-answers-with-the-same-object-as-the-status
+      - content: Undo the change of an agent node's closed ports that waits to be
+          confirmed, at once. Answers with the same object as the status.
+        id: undo-the-change-of-an-agent-nodes-closed-ports-that-waits-to-be-confirmed-at-once-answers-with-the-same-object-as-the-status
       - content: 'Read the shared routing rules this panel keeps on its selected nodes.
           rules is the list as edited, including disabled rules and comments.
           hash names the enabled rules: a node is in sync when its routingHash
@@ -320,7 +370,7 @@ export default function Layout(props) {
   return (
     <>
       {props.children}
-      <OpenAPIPage document="./public/openapi.json" webhooks={[]} operations={[{"path":"/panel/api/nodes/list","method":"get"},{"path":"/panel/api/nodes/decoySites","method":"get"},{"path":"/panel/api/nodes/decoySites/upload","method":"post"},{"path":"/panel/api/nodes/decoySites/del/{sha}","method":"post"},{"path":"/panel/api/nodes/overview","method":"get"},{"path":"/panel/api/nodes/mtls/ca","method":"post"},{"path":"/panel/api/nodes/mtls/trustCA","method":"post"},{"path":"/panel/api/nodes/mtls/reloadClient","method":"post"},{"path":"/panel/api/nodes/get/{id}","method":"get"},{"path":"/panel/api/nodes/webCert/{id}","method":"get"},{"path":"/panel/api/nodes/add","method":"post"},{"path":"/panel/api/nodes/addAgent","method":"post"},{"path":"/panel/api/nodes/repairAgent/{id}","method":"post"},{"path":"/panel/api/nodes/update/{id}","method":"post"},{"path":"/panel/api/nodes/del/{id}","method":"post"},{"path":"/panel/api/nodes/setEnable/{id}","method":"post"},{"path":"/panel/api/nodes/test","method":"post"},{"path":"/panel/api/nodes/certFingerprint","method":"post"},{"path":"/panel/api/nodes/inbounds","method":"post"},{"path":"/panel/api/nodes/probe/{id}","method":"post"},{"path":"/panel/api/nodes/restartXray/{id}","method":"post"},{"path":"/panel/api/nodes/restartPanel/{id}","method":"post"},{"path":"/panel/api/nodes/updatePanel","method":"post"},{"path":"/panel/api/nodes/agentLogs/{id}/{count}","method":"post"},{"path":"/panel/api/nodes/adguardLogin/{id}","method":"post"},{"path":"/panel/api/nodes/routing","method":"get"},{"path":"/panel/api/nodes/routing","method":"post"},{"path":"/panel/api/nodes/history/{id}/{metric}/{bucket}","method":"get"}]} showTitle />
+      <OpenAPIPage document="./public/openapi.json" webhooks={[]} operations={[{"path":"/panel/api/nodes/list","method":"get"},{"path":"/panel/api/nodes/decoySites","method":"get"},{"path":"/panel/api/nodes/decoySites/upload","method":"post"},{"path":"/panel/api/nodes/decoySites/del/{sha}","method":"post"},{"path":"/panel/api/nodes/overview","method":"get"},{"path":"/panel/api/nodes/mtls/ca","method":"post"},{"path":"/panel/api/nodes/mtls/trustCA","method":"post"},{"path":"/panel/api/nodes/mtls/reloadClient","method":"post"},{"path":"/panel/api/nodes/get/{id}","method":"get"},{"path":"/panel/api/nodes/webCert/{id}","method":"get"},{"path":"/panel/api/nodes/add","method":"post"},{"path":"/panel/api/nodes/addAgent","method":"post"},{"path":"/panel/api/nodes/repairAgent/{id}","method":"post"},{"path":"/panel/api/nodes/update/{id}","method":"post"},{"path":"/panel/api/nodes/del/{id}","method":"post"},{"path":"/panel/api/nodes/setEnable/{id}","method":"post"},{"path":"/panel/api/nodes/test","method":"post"},{"path":"/panel/api/nodes/certFingerprint","method":"post"},{"path":"/panel/api/nodes/inbounds","method":"post"},{"path":"/panel/api/nodes/probe/{id}","method":"post"},{"path":"/panel/api/nodes/restartXray/{id}","method":"post"},{"path":"/panel/api/nodes/restartPanel/{id}","method":"post"},{"path":"/panel/api/nodes/updatePanel","method":"post"},{"path":"/panel/api/nodes/agentLogs/{id}/{count}","method":"post"},{"path":"/panel/api/nodes/adguardLogin/{id}","method":"post"},{"path":"/panel/api/nodes/portguard/{id}","method":"get"},{"path":"/panel/api/nodes/portguard/{id}/plan","method":"post"},{"path":"/panel/api/nodes/portguard/{id}/apply","method":"post"},{"path":"/panel/api/nodes/portguard/{id}/confirm","method":"post"},{"path":"/panel/api/nodes/portguard/{id}/rollback","method":"post"},{"path":"/panel/api/nodes/routing","method":"get"},{"path":"/panel/api/nodes/routing","method":"post"},{"path":"/panel/api/nodes/history/{id}/{metric}/{bucket}","method":"get"}]} showTitle />
     </>
   );
 }

@@ -722,3 +722,37 @@ describe('PortGuardCard, clocks and failures', () => {
     expect(screen.queryByText(/their rules are not in the firewall/)).toBeNull();
   });
 });
+
+describe('PortGuardCard of an agent node', () => {
+  const NODE = '/panel/api/nodes/portguard/4';
+
+  it('asks the node, not the panel host, and says how to get back into the node', async () => {
+    const get = vi
+      .spyOn(HttpUtil, 'get')
+      .mockImplementation(async (url: string) =>
+        url === NODE ? new Msg(true, '', status()) : new Msg(true, '', {}),
+      );
+    const post = vi
+      .spyOn(HttpUtil, 'post')
+      .mockResolvedValue(new Msg(true, '', status({ closed: [{ port: 8443, proto: 'tcp' }] })));
+    renderWithProviders(<PortGuardCard nodeId={4} />);
+    await screen.findByText('8443/tcp');
+
+    expect(get.mock.calls.map((c) => c[0])).not.toContain(BASE);
+    expect(screen.getByText('/usr/local/x-ui-agent/x-ui-agent -open-closed-ports')).toBeTruthy();
+    expect(screen.queryByText('x-ui setting -openClosedPorts')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Close 8443/tcp'));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(post.mock.calls[0]?.[0]).toBe(NODE + '/apply'));
+  });
+
+  it('speaks of the node where the panel host would be meant', async () => {
+    vi.spyOn(HttpUtil, 'get').mockResolvedValue(
+      new Msg(true, '', status({ available: false, closed: [{ port: 8443, proto: 'tcp' }] })),
+    );
+    renderWithProviders(<PortGuardCard nodeId={4} />);
+
+    expect(await screen.findByText(/not available to the agent on this node/)).toBeTruthy();
+    expect(screen.queryByText(/not available to the panel on this host/)).toBeNull();
+  });
+});

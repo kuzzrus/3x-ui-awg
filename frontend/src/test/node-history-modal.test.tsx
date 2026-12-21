@@ -81,6 +81,7 @@ describe('NodeHistoryModal', () => {
         onEdit={noop}
         onRepair={noop}
         onLogs={noop}
+        onPorts={noop}
         onRestartXray={noop}
         onDelete={noop}
         onProbe={noop}

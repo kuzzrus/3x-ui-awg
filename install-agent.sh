@@ -299,6 +299,8 @@ uninstall_agent() {
         [[ "$answer" == [yY]* ]] || die "Nothing was removed."
     fi
     systemctl disable --now x-ui-agent 2> /dev/null || true
+    # The ports the agent closed stay closed without it, so its firewall table goes with it.
+    PATH="$PATH:/usr/sbin:/sbin" nft delete table inet x_ui_agent_portguard > /dev/null 2>&1 || true
     rm -f "$UNIT_FILE"
     systemctl daemon-reload
     rm -rf "$INSTALL_DIR" "$STATE_DIR" "$LOG_DIR"

@@ -158,6 +158,7 @@ describe('NodeList shared routing', () => {
         onRestart={noop}
         onAddAgent={noop}
         onRepair={noop}
+        onPorts={noop}
         onLogs={noop}
         onRestartXray={noop}
       />,

@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/agent"
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
+	"github.com/mhsanaei/3x-ui/v3/internal/portguard"
 )
 
 func TestRunPrintsTheVersion(t *testing.T) {
@@ -194,5 +196,28 @@ func TestRunServesTheMasterUntilStopped(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("run did not return after its context ended")
+	}
+}
+
+// Whoever is locked out runs this over SSH, so it must work where the pairing bundle cannot be read.
+func TestRunOpensTheClosedPortsWithoutReadingTheBundle(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Cleanup(portguard.SetNftSearchDirs(nil))
+	state, err := agent.OpenState(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SavePortGuard(portguard.State{Closed: []portguard.Port{{Number: 8443, Proto: "tcp"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	err = run(context.Background(), []string{"-open-closed-ports", "-state-dir", state.Dir(), "-bundle-file", filepath.Join(t.TempDir(), "missing")}, &out)
+	// No nft can be found here, so the ports are forgotten and the way to remove the rules by hand is said.
+	if err == nil || !strings.Contains(err.Error(), "nft") || !strings.Contains(out.String(), "nft delete table inet x_ui_agent_portguard") {
+		t.Fatalf("error = %v, output %q, want the recovery of the ports, not a complaint about the bundle", err, out.String())
+	}
+	if saved, err := state.PortGuard(); err != nil || len(saved.Closed) != 0 {
+		t.Errorf("the state folder holds %+v, %v, want nothing closed", saved, err)
 	}
 }

@@ -58,7 +58,8 @@ rule for it when an attempt starts and take it out when the attempt ends,
 whether it succeeded or not. The same switch covers the automatic certificates
 of [NaiveProxy](/docs/config/naiveproxy) inbounds, which the panel orders
 itself: each order opens port 80 the same way, and orders that overlap share one
-rule, which the last of them takes out.
+rule, which the last of them takes out. An [agent node](/docs/operations/multi-node#decoy-site-on-an-agent-node)
+does the same for the certificate of its decoy, and has no switch for it.
 
 - Only `ufw` is handled. With `firewalld`, a plain `nftables` or `iptables`
   ruleset, or no firewall, the panel changes nothing: open port 80 yourself.
@@ -113,6 +114,9 @@ reachable from the internet unless your hosting provider filters it first. It
 does not follow rules that jump into chains of your own, so a firewall built
 that way can read as none. The panel only reads this. It never changes `ufw`,
 `firewalld` or rules of your own.
+
+An [agent node](/docs/operations/multi-node#closed-ports-on-an-agent-node) has the same page for the
+ports of its own server, behind the lock icon of its row on the Nodes page, and its own way back over SSH.
 
 If ports are saved as closed but the guard's table is not in the kernel any more
 (another tool cleared the firewall rules, or the host's firewall was reloaded),

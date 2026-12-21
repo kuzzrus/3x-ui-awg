@@ -32,6 +32,7 @@ describe('NodeList desktop table row keys', () => {
         onEdit={noop}
         onRepair={noop}
         onLogs={noop}
+        onPorts={noop}
         onRestartXray={noop}
         onDelete={noop}
         onProbe={noop}

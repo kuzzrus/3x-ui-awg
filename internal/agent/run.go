@@ -43,6 +43,9 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	if !pull {
+		server.guard.listen = opts.Bundle.Port
+	}
 
 	var ln net.Listener
 	if !pull {

@@ -29,6 +29,7 @@ function renderSubNode(fields: Partial<NodeRecord>) {
       onEdit={noop}
       onRepair={noop}
       onLogs={noop}
+      onPorts={noop}
       onRestartXray={noop}
       onDelete={noop}
       onProbe={noop}

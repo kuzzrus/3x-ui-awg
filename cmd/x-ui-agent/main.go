@@ -44,12 +44,17 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	logDir := flags.String("log-dir", "/var/log/x-ui-agent", "folder for the logs")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	checkBundle := flags.Bool("check-bundle", false, "validate the pairing bundle, print the address it names (pull and the master's for a bundle that dials it) and exit")
+	openPorts := flags.Bool("open-closed-ports", false, "open every port the agent closed in the firewall of the server and exit, to recover over SSH")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *showVersion {
 		_, err := fmt.Fprintln(stdout, config.GetPanelVersion())
 		return err
+	}
+	// Ahead of the bundle: whoever is locked out needs this even where the bundle cannot be read.
+	if *openPorts {
+		return agent.OpenClosedPorts(ctx, *stateDir, stdout)
 	}
 
 	raw, err := os.ReadFile(*bundleFile)

@@ -14,17 +14,19 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/portguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
 const (
-	guidFile     = "guid"
-	lastGoodFile = "last-good.json"
-	sidecarsFile = "sidecars.json"
-	decoyFile    = "decoy.json"
-	tproxyFile   = "tproxy.json"
-	stateDirMode = 0o700
-	stateMode    = 0o600
+	guidFile      = "guid"
+	lastGoodFile  = "last-good.json"
+	sidecarsFile  = "sidecars.json"
+	decoyFile     = "decoy.json"
+	tproxyFile    = "tproxy.json"
+	portGuardFile = "portguard.json"
+	stateDirMode  = 0o700
+	stateMode     = 0o600
 )
 
 // State is the agent's small memory on disk: its identity and the config that last ran.
@@ -176,6 +178,31 @@ func (s *State) SaveTproxy(spec agentproto.TproxySpec) error {
 		return err
 	}
 	return xray.WriteFileAtomic(filepath.Join(s.dir, tproxyFile), raw, stateMode)
+}
+
+// PortGuard is the ports closed in the firewall and the change that waits to be confirmed, none before the first one.
+func (s *State) PortGuard() (portguard.State, error) {
+	raw, err := os.ReadFile(filepath.Join(s.dir, portGuardFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return portguard.State{}, nil
+	}
+	if err != nil {
+		return portguard.State{}, err
+	}
+	var st portguard.State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return portguard.State{}, fmt.Errorf("the closed ports in %s are unreadable", s.dir)
+	}
+	return st, nil
+}
+
+// SavePortGuard replaces the stored closed ports in one atomic step, like the config.
+func (s *State) SavePortGuard(st portguard.State) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return xray.WriteFileAtomic(filepath.Join(s.dir, portGuardFile), raw, stateMode)
 }
 
 // Dir is the folder the state lives in, which the agent's other private files share.

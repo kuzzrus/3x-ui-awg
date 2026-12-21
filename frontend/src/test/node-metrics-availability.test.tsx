@@ -30,6 +30,7 @@ describe('node metric availability', () => {
         onEdit={noop}
         onRepair={noop}
         onLogs={noop}
+        onPorts={noop}
         onRestartXray={noop}
         onDelete={noop}
         onProbe={noop}
@@ -61,6 +62,7 @@ describe('node metric availability', () => {
         onEdit={noop}
         onRepair={noop}
         onLogs={noop}
+        onPorts={noop}
         onRestartXray={noop}
         onDelete={noop}
         onProbe={noop}
@@ -86,6 +88,7 @@ describe('node network speed', () => {
     onEdit: noop,
     onRepair: noop,
     onLogs: noop,
+    onPorts: noop,
     onRestartXray: noop,
     onDelete: noop,
     onProbe: noop,

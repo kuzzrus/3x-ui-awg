@@ -487,7 +487,10 @@ describe('NodeList with an agent node', () => {
     onUpdateNode = noop,
     onLogs = noop,
     onRestartXray = noop,
-    { list = nodes }: { list?: NodeRecord[]; isMobile?: boolean } = {},
+    {
+      list = nodes,
+      onPorts = noop,
+    }: { list?: NodeRecord[]; isMobile?: boolean; onPorts?: (node: NodeRecord) => void } = {},
   ) {
     renderWithProviders(
       <NodeList
@@ -501,6 +504,7 @@ describe('NodeList with an agent node', () => {
         onEdit={noop}
         onRepair={onRepair}
         onLogs={onLogs}
+        onPorts={onPorts}
         onRestartXray={onRestartXray}
         onRestart={noop}
         onDelete={noop}
@@ -536,6 +540,16 @@ describe('NodeList with an agent node', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
     expect(onRepair).toHaveBeenCalledWith(expect.objectContaining({ id: 2, kind: 'agent' }));
+  });
+
+  it('offers the closed ports of the agent row, not the panel row', () => {
+    const onPorts = vi.fn();
+    renderList(noop, noop, noop, noop, { onPorts });
+
+    const buttons = screen.getAllByRole('button', { name: 'Closed ports' });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(onPorts).toHaveBeenCalledWith(expect.objectContaining({ id: 2, kind: 'agent' }));
   });
 
   it('shows the tags of an agent under its name, and none for a panel', () => {
