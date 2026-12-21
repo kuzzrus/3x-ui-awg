@@ -166,6 +166,43 @@ describe('CloneInboundModal', () => {
     expect(labelsFor('mtproto')).toEqual(['Local panel', 'panel-node']);
   });
 
+  it('offers a Telegram web proxy only agent nodes, and not one without a decoy domain', () => {
+    const nodes = [
+      {
+        id: 2,
+        name: 'edge',
+        enable: true,
+        status: 'online',
+        kind: 'agent',
+        decoy: { mode: 'template', domain: 'edge.example.com' },
+      },
+      { id: 3, name: 'bare', enable: true, status: 'online', kind: 'agent' },
+      { id: 4, name: 'panel-node', enable: true, status: 'online' },
+    ] as unknown as NodeRecord[];
+    renderWithProviders(
+      <CloneInboundModal
+        open
+        dbInbound={new DBInbound({ ...sourceInbound(), protocol: 'tproxy', nodeId: 3 })}
+        nodes={nodes}
+        portsInUse={new Map()}
+        onClose={() => {}}
+        onCloned={() => {}}
+      />,
+    );
+
+    // A source node that cannot take the proxy is not pre-selected.
+    expect(selectedTitles()).toEqual(['Local panel']);
+
+    openTargetDropdown();
+    const options = Array.from(document.querySelectorAll('.ant-select-item-option'));
+    const find = (prefix: string) =>
+      options.find((o) => (o.textContent ?? '').trim().startsWith(prefix));
+    expect(find('edge')?.className).not.toContain('ant-select-item-option-disabled');
+    expect(find('bare')?.textContent).toContain('no decoy');
+    expect(find('bare')?.className).toContain('ant-select-item-option-disabled');
+    expect(find('panel-node')).toBeUndefined();
+  });
+
   it('select-all picks only selectable targets and clear-all blocks submit', () => {
     renderModal();
 

@@ -34,6 +34,7 @@ type Server struct {
 	updater  *updater
 	sidecars *sidecarHost
 	decoy    *decoyHost
+	tproxy   *tproxyHost
 	httpLog  serverLog
 	sys      sysSampler
 	routes   map[string]http.HandlerFunc
@@ -61,6 +62,9 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		// adguardLogin is the manager's, so a change of account stops and starts the one process the sidecar sees.
 		adguardLogin: adguard.GetManager().SetCredentials,
 	}
+	// The Telegram proxy sits behind the decoy: it takes its domain, and the decoy takes its routes.
+	s.tproxy = newTproxyHost(state, newLocalEngines(), s.decoy.Domain, s.decoy.Wake)
+	s.decoy.routes = s.tproxy.Routes
 	s.routes = map[string]http.HandlerFunc{}
 	s.paths = map[string]bool{}
 	for _, route := range []struct {
@@ -80,6 +84,7 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		{http.MethodPut, agentproto.PathDecoy, s.putDecoy},
 		{http.MethodPut, agentproto.PathDecoySite, s.putDecoySite},
 		{http.MethodPut, agentproto.PathAdGuardLogin, s.putAdGuardLogin},
+		{http.MethodPut, agentproto.PathTproxy, s.putTproxy},
 	} {
 		s.routes[route.method+" "+route.path] = route.handler
 		s.paths[route.path] = true
@@ -111,11 +116,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	handler(w, r)
 }
 
-// RunHosts keeps the helper programs and the decoy the master asked for running until ctx ends.
+// RunHosts keeps the helper programs, the decoy and the Telegram proxy the master asked for running until ctx ends.
 func (s *Server) RunHosts(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.sidecars.Run(ctx) })
 	wg.Go(func() { s.decoy.Run(ctx) })
+	wg.Go(func() { s.tproxy.Run(ctx) })
 	wg.Wait()
 }
 
@@ -283,6 +289,7 @@ func (s *Server) getStatus(w http.ResponseWriter, _ *http.Request) {
 		NetDown:        sys.netDown,
 		Sidecars:       s.sidecars.States(),
 		Decoy:          s.decoy.State(),
+		Tproxy:         s.tproxy.Engines(),
 
 		MemUsedBytes:      sys.memUsed,
 		MemTotalBytes:     sys.memTotal,
@@ -306,6 +313,7 @@ func (s *Server) putDecoy(w http.ResponseWriter, r *http.Request) {
 	var refused *agentproto.DecoyError
 	switch {
 	case err == nil:
+		s.tproxy.Wake() // its domain may be another now
 		writeJSON(w, http.StatusOK, view)
 	case errors.As(err, &refused):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -354,6 +362,25 @@ func (s *Server) putSidecars(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// putTproxy replaces the Telegram web proxy inbounds the agent serves; the answer says how each engine stands.
+func (s *Server) putTproxy(w http.ResponseWriter, r *http.Request) {
+	var spec agentproto.TproxySpec
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, agentproto.MaxTproxyBytes)).Decode(&spec); err != nil {
+		writeError(w, http.StatusBadRequest, "the Telegram proxy inbounds are not a JSON object: "+err.Error())
+		return
+	}
+	view, err := s.tproxy.Set(spec)
+	var refused *agentproto.TproxyError
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, view)
+	case errors.As(err, &refused):
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "keep the Telegram proxy inbounds: "+err.Error())
+	}
+}
+
 func (s *Server) getStats(w http.ResponseWriter, _ *http.Request) {
 	stats, err := s.core.Stats()
 	switch {
@@ -361,6 +388,7 @@ func (s *Server) getStats(w http.ResponseWriter, _ *http.Request) {
 		stats.SidecarsRevision = s.sidecars.Revision()
 		stats.DecoyRevision = s.decoy.Revision()
 		stats.DecoySites = s.decoy.Sites()
+		stats.TproxyRevision = s.tproxy.Revision()
 		writeJSON(w, http.StatusOK, stats)
 	case errors.Is(err, ErrCoreRestarted):
 		writeError(w, http.StatusServiceUnavailable, err.Error())

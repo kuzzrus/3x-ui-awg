@@ -1759,6 +1759,9 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if err := s.normalizeMtprotoXrayPort(inbound, ""); err != nil {
 		return inbound, false, err
 	}
+	if err := checkNodeTproxyRouting(inbound); err != nil {
+		return inbound, false, err
+	}
 	if err := s.normalizeTproxyXrayPort(inbound, ""); err != nil {
 		return inbound, false, err
 	}
@@ -2563,6 +2566,9 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	oldProtocol := oldInbound.Protocol
 	oldRouted := sidecarRoutesThroughXray(oldInbound)
 	if err := s.normalizeMtprotoXrayPort(inbound, oldInbound.Settings); err != nil {
+		return inbound, false, err
+	}
+	if err := checkNodeTproxyRouting(inbound); err != nil {
 		return inbound, false, err
 	}
 	if err := s.normalizeTproxyXrayPort(inbound, oldInbound.Settings); err != nil {

@@ -104,9 +104,9 @@ export default function InboundList({
 
   const hostRemarksByInboundId = useMemo(() => buildHostRemarksByInboundId(hosts), [hosts]);
 
-  // Only the engines of this panel's own enabled Telegram proxy inbounds are asked about, and only while there are any.
+  // Only the engines of enabled Telegram proxy inbounds, local or on a node, are asked about, and only while there are any.
   const hasTproxyEngine = useMemo(
-    () => dbInbounds.some((ib) => ib.protocol === 'tproxy' && ib.enable && ib.nodeId == null),
+    () => dbInbounds.some((ib) => ib.protocol === 'tproxy' && ib.enable),
     [dbInbounds],
   );
   const { data: tproxyEngineList } = useTproxyEnginesQuery(hasTproxyEngine);

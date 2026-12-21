@@ -203,6 +203,44 @@ func TestDecoyHostServesOnlyTheDecoyOnTheLoopback(t *testing.T) {
 	}
 }
 
+// The Telegram proxy behind the decoy changes its capabilities with every client edit: the running listener
+// must take them without a restart, and only when they changed, since a reload drops the login lockout.
+func TestDecoyHostRoutesTheTelegramProxy(t *testing.T) {
+	f := newDecoyFixture(t)
+	routes := frontproxy.Config{TproxyTarget: "127.0.0.1:41000", TproxyCapabilities: []string{"first"}}
+	f.host.routes = func() frontproxy.Config { return routes }
+	f.set(page("parked"))
+	f.host.reconcile()
+	if got := f.runner.lastStart().Routing; got.TproxyTarget != routes.TproxyTarget || len(got.TproxyCapabilities) != 1 {
+		t.Fatalf("started with routing %+v, want the Telegram relay", got)
+	}
+	f.host.reconcile()
+	if _, reloaded, _ := f.runner.counts(); reloaded != 0 {
+		t.Fatalf("reloaded %d times with the same routes", reloaded)
+	}
+
+	routes.TproxyCapabilities = []string{"first", "second"}
+	f.host.reconcile()
+	if _, reloaded, _ := f.runner.counts(); reloaded != 1 {
+		t.Fatalf("reloaded %d times after a client was added, want 1", reloaded)
+	}
+	if got := f.runner.lastReload().Routing.TproxyCapabilities; len(got) != 2 {
+		t.Fatalf("reloaded with capabilities %v, want both", got)
+	}
+}
+
+// The relay is named for the domain of the decoy, which the Telegram proxy host asks for.
+func TestDecoyHostGivesItsDomainWhileItServes(t *testing.T) {
+	f := newDecoyFixture(t)
+	if got := f.host.Domain(); got != "" {
+		t.Fatalf("domain = %q with no decoy", got)
+	}
+	f.set(page("parked"))
+	if got := f.host.Domain(); got != "node.example" {
+		t.Fatalf("domain = %q, want that of the decoy", got)
+	}
+}
+
 func adguardDecoy() agentproto.DecoySpec {
 	return agentproto.DecoySpec{Mode: agentproto.DecoyAdGuard, Domain: "node.example", Email: "ops@node.example"}
 }

@@ -22,6 +22,7 @@ const (
 	lastGoodFile = "last-good.json"
 	sidecarsFile = "sidecars.json"
 	decoyFile    = "decoy.json"
+	tproxyFile   = "tproxy.json"
 	stateDirMode = 0o700
 	stateMode    = 0o600
 )
@@ -149,6 +150,32 @@ func (s *State) SaveDecoy(spec agentproto.DecoySpec) error {
 		return err
 	}
 	return xray.WriteFileAtomic(filepath.Join(s.dir, decoyFile), raw, stateMode)
+}
+
+// Tproxy is the Telegram proxy inbounds the master last told the agent to serve, so a reboot with the master
+// unreachable still serves them; none before the first one.
+func (s *State) Tproxy() (agentproto.TproxySpec, error) {
+	raw, err := os.ReadFile(filepath.Join(s.dir, tproxyFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return agentproto.TproxySpec{}, nil
+	}
+	if err != nil {
+		return agentproto.TproxySpec{}, err
+	}
+	var spec agentproto.TproxySpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return agentproto.TproxySpec{}, fmt.Errorf("the Telegram proxy inbounds in %s are unreadable", s.dir)
+	}
+	return agentproto.NormalizeTproxy(spec)
+}
+
+// SaveTproxy replaces the stored list in one atomic step, like the config; it holds the secrets of clients.
+func (s *State) SaveTproxy(spec agentproto.TproxySpec) error {
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	return xray.WriteFileAtomic(filepath.Join(s.dir, tproxyFile), raw, stateMode)
 }
 
 // Dir is the folder the state lives in, which the agent's other private files share.

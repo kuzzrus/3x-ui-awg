@@ -100,9 +100,12 @@ var nodeProtocolFirstRelease = map[model.Protocol]string{
 }
 
 // checkNodeCanHostProtocol refuses assigning protocol to nodeID unless the
-// protocol may live on a node and that node can run it: an agent only the Xray
-// ones, a panel one that is new enough.
+// protocol may live on a node and that node can run it: an agent the Xray
+// ones and the Telegram web proxy, a panel one that is new enough.
 func checkNodeCanHostProtocol(db *gorm.DB, nodeID int, protocol model.Protocol) error {
+	if protocol == model.Tproxy {
+		return checkAgentCanServeTproxy(db, nodeID)
+	}
 	if !nodeEligibleProtocols[protocol] {
 		return common.NewErrorf("%s inbounds cannot be assigned to a node", protocol)
 	}
@@ -125,6 +128,31 @@ func checkNodeCanHostProtocol(db *gorm.DB, nodeID int, protocol model.Protocol) 
 	if cmp, ok := version.Compare(node.PanelVersion, firstRelease); ok && cmp < 0 {
 		return common.NewErrorf("node %q runs panel %s; %s inbounds need %s or newer",
 			node.Name, node.PanelVersion, protocol, firstRelease)
+	}
+	return nil
+}
+
+// checkAgentCanServeTproxy: the Telegram web proxy runs on a node only on an agent, which serves it beside Xray,
+// behind the decoy whose domain its links name.
+func checkAgentCanServeTproxy(db *gorm.DB, nodeID int) error {
+	var node model.Node
+	if err := db.Select("id", "name", "kind", "decoy").First(&node, nodeID).Error; err != nil {
+		return err
+	}
+	if node.Kind != model.NodeKindAgent {
+		return common.NewErrorf("%s inbounds can only be assigned to an agent node, not to panel node %q", model.Tproxy, node.Name)
+	}
+	if node.DecoyDomain() == "" {
+		return common.NewErrorf("node %q has no decoy with a domain, which the Telegram web proxy needs: set its decoy first", node.Name)
+	}
+	return nil
+}
+
+// checkNodeTproxyRouting refuses to route a node's Telegram web proxy through Xray: the bridge runs on this host, and
+// the engine would not be on it.
+func checkNodeTproxyRouting(inbound *model.Inbound) error {
+	if inbound.NodeID != nil && tproxyRoutesThroughXray(inbound) {
+		return common.NewError("a Telegram web proxy on an agent node cannot be routed through Xray")
 	}
 	return nil
 }

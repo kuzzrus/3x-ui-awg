@@ -8345,7 +8345,7 @@ export const SCHEMAS: Record<string, unknown> = {
     "type": "object"
   },
   "TproxyEngine": {
-    "description": "TproxyEngine is the state of the engine of one enabled local tproxy inbound, for the inbounds list.",
+    "description": "TproxyEngine is the state of the engine of one enabled tproxy inbound, for the inbounds list.",
     "properties": {
       "detail": {
         "description": "Detail is the engine's own error, when it failed to start or stopped.",
@@ -8357,7 +8357,7 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "integer"
       },
       "reason": {
-        "description": "Reason is why it does not run: noClients and noDomain are for the admin to put right, notStarted passes by itself.",
+        "description": "Reason is why it does not run: noClients, noDomain and noDecoy are for the admin to put right, notStarted and\nnodeUnreported pass by themselves.",
         "example": "failed",
         "type": "string"
       },

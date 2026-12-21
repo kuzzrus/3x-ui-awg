@@ -240,6 +240,39 @@ func TestHandlerFallsThroughToDecoyOnInvalidBridge(t *testing.T) {
 	}
 }
 
+// A node agent serves only a decoy, but its Telegram web proxy sits behind it: the bridge and the session API
+// must reach the relay, while nothing else does and no panel or subscription path opens.
+func TestDecoyOnlyStillRoutesTheTelegramRelay(t *testing.T) {
+	relayPort := upstreamOn(t, "TPROXY")
+	opts := Options{
+		DecoyOnly: true,
+		Decoy:     DecoyConfig{Mode: DecoyTemplate, Template: "parked"},
+		Routing: Config{
+			PanelBasePath:      "/p/",
+			PanelPort:          upstreamOn(t, "PANEL"),
+			SubEnabled:         true,
+			SubPath:            "/s/",
+			SubPort:            upstreamOn(t, "SUB"),
+			TproxyTarget:       "127.0.0.1:" + strconv.Itoa(relayPort),
+			TproxyCapabilities: []string{"real-capability"},
+		},
+	}
+	h := handlerFor(opts)
+	for path, want := range map[string]string{
+		"/?bridge=real-capability": "TPROXY",
+		"/api/v1/session":          "TPROXY",
+		"/?bridge=wrong":           "Здесь",
+		"/p/panel/inbounds":        "Здесь",
+		"/s/token":                 "Здесь",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if body := rec.Body.String(); !strings.Contains(body, want) {
+			t.Errorf("GET %s answered %q, want it to contain %q", path, body, want)
+		}
+	}
+}
+
 // Starting with a root base path must be refused: the door could not tell
 // the panel apart from the decoy, so every request would hit the panel.
 func TestStartRejectsRootBasePath(t *testing.T) {

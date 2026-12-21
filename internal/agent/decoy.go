@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -71,10 +72,13 @@ type decoyHost struct {
 	wake        chan struct{}
 	// privateProxy lets the proxied site be on a private address, which only a test with a site of its own on the loopback wants.
 	privateProxy bool
+	// routes is where the listener also sends requests: the Telegram proxy relay, nothing when nil.
+	routes func() frontproxy.Config
 
 	mu      sync.Mutex
 	spec    agentproto.DecoySpec  // what is wanted
 	applied *agentproto.DecoySpec // what the listener runs with, nil when it does not run
+	routed  frontproxy.Config     // the routes the listener runs with
 	failure string
 	waiting string // what the start is held up by, which is AdGuard Home that is not there yet
 	retryAt time.Time
@@ -121,12 +125,27 @@ func (h *decoyHost) Set(spec agentproto.DecoySpec) (agentproto.Decoy, error) {
 	}
 	h.mu.Unlock()
 	if changed {
-		select {
-		case h.wake <- struct{}{}:
-		default:
-		}
+		h.Wake()
 	}
 	return h.View(), nil
+}
+
+// Wake asks the loop to look again, as when the decoy or what it routes to changed.
+func (h *decoyHost) Wake() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Domain is the name the decoy is served under, empty while there is none.
+func (h *decoyHost) Domain() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.spec.Mode == agentproto.DecoyNone {
+		return ""
+	}
+	return h.spec.Domain
 }
 
 func (h *decoyHost) View() agentproto.Decoy {
@@ -228,9 +247,9 @@ func (h *decoyHost) reconcile() {
 		}
 		h.hold(held)
 	case applied != nil && h.runner.IsRunning() && listenerOf(*applied) == listenerOf(spec):
-		if *applied != spec {
+		if *applied != spec || !sameRoutes(h.routedNow(), opts.Routing) {
 			h.runner.Reload(opts)
-			h.setApplied(&spec)
+			h.setApplied(&spec, opts.Routing)
 		}
 	case h.now().Before(retryAt):
 	default:
@@ -267,13 +286,24 @@ func (h *decoyHost) start(spec agentproto.DecoySpec, opts frontproxy.Options) {
 		return
 	}
 	logger.Infof("agent: the decoy of %s is served on %s:%d", spec.Domain, decoyListen, spec.Port)
-	h.setApplied(&spec)
+	h.setApplied(&spec, opts.Routing)
 }
 
-func (h *decoyHost) setApplied(spec *agentproto.DecoySpec) {
+func (h *decoyHost) setApplied(spec *agentproto.DecoySpec, routed frontproxy.Config) {
 	h.mu.Lock()
-	h.applied, h.failure, h.waiting, h.retryAt = spec, "", "", time.Time{}
+	h.applied, h.routed, h.failure, h.waiting, h.retryAt = spec, routed, "", "", time.Time{}
 	h.mu.Unlock()
+}
+
+func (h *decoyHost) routedNow() frontproxy.Config {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.routed
+}
+
+// sameRoutes compares what the agent routes beside the decoy, which is only the Telegram relay.
+func sameRoutes(a, b frontproxy.Config) bool {
+	return a.TproxyTarget == b.TproxyTarget && slices.Equal(a.TproxyCapabilities, b.TproxyCapabilities)
 }
 
 func (h *decoyHost) stop() {
@@ -282,7 +312,7 @@ func (h *decoyHost) stop() {
 			logger.Warningf("agent: stopping the decoy: %v", err)
 		}
 	}
-	h.setApplied(nil)
+	h.setApplied(nil, frontproxy.Config{})
 }
 
 // optionsOf is what the listener is started with for spec. AdGuard Home has to be up first, so for it the
@@ -308,10 +338,15 @@ func (h *decoyHost) optionsOf(spec agentproto.DecoySpec) (frontproxy.Options, *h
 	if spec.Cert == agentproto.DecoyCertManual {
 		cert = frontproxy.CertManual
 	}
+	var routing frontproxy.Config
+	if h.routes != nil {
+		routing = h.routes()
+	}
 	return frontproxy.Options{
 		Listen:    decoyListen,
 		Port:      spec.Port,
 		DecoyOnly: true,
+		Routing:   routing,
 		Decoy:     decoy,
 		TLS: frontproxy.TLSSettings{
 			Mode: cert, Domain: spec.Domain, Email: spec.Email,

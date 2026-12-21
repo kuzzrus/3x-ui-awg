@@ -75,6 +75,37 @@ func TestGenTproxyLinkNoSecret(t *testing.T) {
 	}
 }
 
+// An agent node serves the proxy behind its own decoy, so the link of an inbound there names the node's domain, not
+// the domain of the panel's reverse proxy, and there is none while the node has no decoy.
+func TestGenTproxyLinkOfAnAgentNodeNamesTheNodesDecoyDomain(t *testing.T) {
+	initSubDB(t)
+	settingService := service.SettingService{}
+	if err := settingService.SetFrontProxyDomain("proxy.example.com"); err != nil {
+		t.Fatalf("SetFrontProxyDomain: %v", err)
+	}
+	with := &model.Node{
+		Name: "with", Kind: model.NodeKindAgent, Address: "203.0.113.5", Port: 8443, Enable: true,
+		Decoy: model.NodeDecoy{Mode: "template", Template: "parked", Domain: "node.example.net"},
+	}
+	without := &model.Node{Name: "without", Kind: model.NodeKindAgent, Address: "203.0.113.6", Port: 8443, Enable: true}
+	for _, n := range []*model.Node{with, without} {
+		if err := database.GetDB().Create(n).Error; err != nil {
+			t.Fatalf("create node %s: %v", n.Name, err)
+		}
+	}
+	settings := `{"clients":[{"email":"user","enable":true,"tproxySecret":"` + tproxyTestSecretRaw + `"}]}`
+	s := (&SubService{}).ForRequest("panel.example.com")
+
+	link := s.genTproxyLink(&model.Inbound{Protocol: model.Tproxy, NodeID: &with.Id, Settings: settings}, "user")
+	u, err := url.Parse(link)
+	if err != nil || u.Query().Get("server") != "node.example.net" {
+		t.Fatalf("link = %q, %v; want the node's decoy domain as the server", link, err)
+	}
+	if got := s.genTproxyLink(&model.Inbound{Protocol: model.Tproxy, NodeID: &without.Id, Settings: settings}, "user"); got != "" {
+		t.Fatalf("a node with no decoy has no link, got %q", got)
+	}
+}
+
 func TestGenTproxyLinkNoFrontProxyDomain(t *testing.T) {
 	initSubDB(t) // frontProxyDomain defaults to "" -- deliberately never set here
 

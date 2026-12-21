@@ -32,6 +32,8 @@ const (
 	QueryDecoySiteSha256 = "sha256"
 	// PathAdGuardLogin sets the account the AdGuard Home of the node's decoy takes (PUT). The agent keeps only a hash of the password.
 	PathAdGuardLogin = "/v1/adguard/login"
+	// PathTproxy sets the Telegram web proxy inbounds the agent serves beside its core, behind its decoy (PUT).
+	PathTproxy = "/v1/tproxy"
 
 	// QueryRestartOnUserRemoval is the PathConfig query flag (a bool) that makes
 	// the agent restart the core instead of dropping a removed client's credential.
@@ -66,6 +68,8 @@ const (
 	MaxAdGuardLoginBytes = 4 << 10
 	// MaxDecoySiteBytes caps the zip of a decoy site, the bound the archive reader puts on one too.
 	MaxDecoySiteBytes = 64 << 20
+	// MaxTproxyBytes caps a PathTproxy body, which holds a name and a secret for each client.
+	MaxTproxyBytes = 4 << 20
 
 	maxGeoNameLen = 100
 )
@@ -121,6 +125,8 @@ type Status struct {
 	Sidecars []SidecarState `json:"sidecars"`
 	// Decoy is how the decoy stands; an agent that predates it reports no state at all.
 	Decoy DecoyState `json:"decoy"`
+	// Tproxy is how the engine of each Telegram web proxy inbound stands; none for an agent that serves none.
+	Tproxy []TproxyEngine `json:"tproxy"`
 }
 
 type Counter struct {
@@ -143,6 +149,8 @@ type Stats struct {
 	DecoyRevision string `json:"decoyRevision"`
 	// DecoySites are the SHA-256 digests of the decoy sites the agent holds whole, which tells the master whether to send one.
 	DecoySites []string `json:"decoySites"`
+	// TproxyRevision is TproxyRevision of the inbounds the agent was told to serve, empty for none and for an old agent.
+	TproxyRevision string `json:"tproxyRevision"`
 }
 
 // The helper programs an agent runs, each a client on a loopback SOCKS port for an outbound of the

@@ -8371,7 +8371,7 @@
         "type": "object"
       },
       "TproxyEngine": {
-        "description": "TproxyEngine is the state of the engine of one enabled local tproxy inbound, for the inbounds list.",
+        "description": "TproxyEngine is the state of the engine of one enabled tproxy inbound, for the inbounds list.",
         "properties": {
           "detail": {
             "description": "Detail is the engine's own error, when it failed to start or stopped.",
@@ -8383,7 +8383,7 @@
             "type": "integer"
           },
           "reason": {
-            "description": "Reason is why it does not run: noClients and noDomain are for the admin to put right, notStarted passes by itself.",
+            "description": "Reason is why it does not run: noClients, noDomain and noDecoy are for the admin to put right, notStarted and\nnodeUnreported pass by themselves.",
             "example": "failed",
             "type": "string"
           },
@@ -9914,7 +9914,7 @@
         "tags": [
           "Inbounds"
         ],
-        "summary": "Whether the engine of each enabled local Telegram web proxy (tproxy) inbound runs, and why not when it does not. reason is noClients (no client has a secret), noDomain (the reverse proxy has no domain), failed (detail is the engine's own error) or notStarted (the panel has not tried yet). Gathering it changes nothing.",
+        "summary": "Whether the engine of each enabled Telegram web proxy (tproxy) inbound runs, on this panel or on an agent node, and why not when it does not. reason is noClients (no client has a secret), noDomain (the reverse proxy has no domain), noDecoy (the node has no decoy with a domain), failed (detail is the engine's own error), notStarted (not tried yet) or nodeUnreported (the node has not reported it). Gathering it changes nothing.",
         "operationId": "get_panel_api_inbounds_tproxyEngines",
         "responses": {
           "200": {

@@ -34,9 +34,10 @@ const (
 	agentGeoListTimeout = 10 * time.Second
 	agentLogsTimeout    = 10 * time.Second
 	// The agent answers at once, before an install that the list may start has run, or the listener of
-	// a decoy is up.
+	// a decoy or an engine of the Telegram proxy is up.
 	agentSidecarsTimeout = 10 * time.Second
 	agentDecoyTimeout    = 10 * time.Second
+	agentTproxyTimeout   = 10 * time.Second
 	// Changing the account of AdGuard Home restarts it, and the call runs inside a request the panel cuts off after 30 s.
 	agentAdGuardLoginTimeout = 25 * time.Second
 	// A geo file is tens of megabytes and the link to a node may be slow, and a decoy site may be of that size too.
@@ -249,6 +250,20 @@ func (c *AgentClient) PutSidecars(ctx context.Context, names []string) (*agentpr
 	}
 	var out agentproto.Sidecars
 	if err := c.do(ctx, http.MethodPut, agentproto.PathSidecars, nil, body, agentSidecarsTimeout, maxAnswerBytes, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PutTproxy gives the agent the Telegram web proxy inbounds it serves, in place of those it had. It answers
+// before their engines are up, with how each stands then.
+func (c *AgentClient) PutTproxy(ctx context.Context, spec agentproto.TproxySpec) (*agentproto.Tproxy, error) {
+	body, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	var out agentproto.Tproxy
+	if err := c.do(ctx, http.MethodPut, agentproto.PathTproxy, nil, body, agentTproxyTimeout, maxAnswerBytes, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

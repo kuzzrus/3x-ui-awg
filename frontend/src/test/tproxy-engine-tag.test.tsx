@@ -21,6 +21,8 @@ describe('TproxyEngineTag', () => {
     ['noClients', undefined, 'no client'],
     ['noDomain', undefined, 'no domain'],
     ['notStarted', undefined, 'not been started yet'],
+    ['noDecoy', undefined, 'no decoy with a domain'],
+    ['nodeUnreported', undefined, 'has not reported this engine'],
     [
       'failed',
       "Telegram's data centers are unreachable",

@@ -59,7 +59,7 @@ import {
   type I1ProfileChoice,
 } from '@/lib/xray/i1Generators';
 import { nodeDecoyTarget } from '@/lib/xray/node-decoy';
-import { nodeHostsProtocol } from '@/lib/xray/node-protocols';
+import { nodeHostsProtocol, nodeLacksDecoy } from '@/lib/xray/node-protocols';
 import { VLESS_AUTH_LABEL_KEYS, vlessEncryptionAuthKind } from '@/lib/xray/vless-encryption';
 import { SniffingSchema } from '@/schemas/primitives/sniffing';
 import { TcpStreamSettingsSchema } from '@/schemas/protocols/stream/tcp';
@@ -798,7 +798,7 @@ export default function InboundFormModal({
       const settings = createDefaultInboundSettings(next) ?? undefined;
       setV('settings', settings);
       const chosen = availableNodesRef.current?.find((n) => n.id === getV('nodeId'));
-      if (!nodeHostsProtocol(next, chosen?.kind)) {
+      if (!nodeHostsProtocol(next, chosen?.kind) || (chosen && nodeLacksDecoy(next, chosen))) {
         setV('nodeId', null);
       }
       if (next !== Protocols.VLESS) {
@@ -953,17 +953,22 @@ export default function InboundFormModal({
       {selectableNodes.length > 0 && (
         <FormField name="nodeId" label={t('pages.inbounds.deployTo')}>
           <Select
+            id="nodeId"
             showSearch
             disabled={mode === 'edit'}
             placeholder={t('pages.inbounds.localPanel')}
             allowClear
-            options={selectableNodes.map((n) => ({
-              value: n.id,
-              // Same rule as the clone target picker: only online is
-              // deployable (`unknown` = no heartbeat yet).
-              label: `${n.name}${n.status === 'online' ? '' : ` (${n.status || 'offline'})`}`,
-              disabled: n.status !== 'online',
-            }))}
+            // Same rule as the clone target picker: only online is deployable (`unknown` = no heartbeat yet).
+            options={selectableNodes.map((n) => {
+              const noDecoy = nodeLacksDecoy(protocol, n);
+              const offline = n.status === 'online' ? '' : ` (${n.status || 'offline'})`;
+              const bare = noDecoy ? ` (${t('pages.inbounds.nodeNoDecoy')})` : '';
+              return {
+                value: n.id,
+                label: `${n.name}${offline}${bare}`,
+                disabled: n.status !== 'online' || noDecoy,
+              };
+            })}
           />
         </FormField>
       )}

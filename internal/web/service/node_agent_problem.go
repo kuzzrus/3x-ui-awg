@@ -26,11 +26,12 @@ func (p *problemSet) get(nodeID int) string {
 }
 
 // What is wrong with the config of a node as last built (why it could not be built, or what had to be adjusted),
-// with its helper programs, and with its decoy.
+// with its helper programs, its decoy and its Telegram proxy inbounds.
 var (
 	agentConfigProblems  problemSet
 	agentSidecarProblems problemSet
 	agentDecoyProblems   problemSet
+	agentTproxyProblems  problemSet
 )
 
 func setAgentConfigProblem(nodeID int, problem string) { agentConfigProblems.set(nodeID, problem) }
@@ -42,9 +43,9 @@ func agentSidecarProblem(nodeID int) string             { return agentSidecarPro
 func setAgentDecoyProblem(nodeID int, problem string) { agentDecoyProblems.set(nodeID, problem) }
 
 // agentProblems is the last error the heartbeat shows for an agent node: what is wrong with its config,
-// its helper programs and its decoy.
+// its helper programs, its decoy and its Telegram proxy inbounds.
 func agentProblems(nodeID int) string {
-	problems := []string{agentConfigProblem(nodeID), agentSidecarProblem(nodeID), agentDecoyProblems.get(nodeID)}
+	problems := []string{agentConfigProblem(nodeID), agentSidecarProblem(nodeID), agentDecoyProblems.get(nodeID), agentTproxyProblems.get(nodeID)}
 	return strings.Join(slices.DeleteFunc(problems, func(problem string) bool { return problem == "" }), "; ")
 }
 

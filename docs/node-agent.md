@@ -2,7 +2,7 @@
 
 Design for an optional third kind of node: a thin, DB-less agent that only runs
 Xray-core for a master panel. The agent, its installer and the master side with its UI
-exist (phases 1 to 15 of [Phasing](#phasing)); the later items are not built.
+exist; [Phasing](#phasing) says which phases are built.
 
 ## Problem
 
@@ -30,8 +30,9 @@ Non-goals (for v1):
 
 - Adopting an already-installed x-ui as an agent. That stays the stock `remote.go`
   node, forever.
-- Sidecar protocols on the node (MTProto, AmneziaWG, TUIC, tproxy, NaiveProxy).
-  `nodeEligibleProtocols` already excludes them; agents run Xray-native inbounds only. The
+- Sidecar protocols on the node (MTProto, AmneziaWG, TUIC, NaiveProxy).
+  `agentEligibleProtocols` excludes them; agents run Xray-native inbounds, and, as the one
+  exception, the [Telegram web proxy](#telegram-web-proxy), which the agent serves itself. The
   helper programs that an outbound reaches on the node's loopback (Tor, Psiphon) are another matter:
   see [Helper programs](#helper-programs).
 - Per-client IP limits on agent nodes.
@@ -96,14 +97,15 @@ HTTP status codes (no `{success,msg,obj}` envelope).
 | Endpoint                     | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `PUT /v1/config`             | Body: the rendered Xray config, byte for byte; `restartOnUserRemoval` is a query flag. The revision is a hash of the flag and the body bytes, computed by each side over exactly what was sent, so no JSON re-encoding can make them disagree. Validates with the core's own test (`xray -test -c`), then applies (no-op, hot, or restart). Answers `{revision, applied: noop\|hot\|restart, xrayState}`; on a bad config answers 422 and keeps the last good one.                                                                                                                                                                         |
-| `GET /v1/status`             | Agent version, hostname, GUID, config revision, Xray version/state/error, CPU, memory, uptime, interface throughput. This is the heartbeat.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `GET /v1/stats`              | Cumulative counters since Xray started: per inbound tag and per user email (up/down), online emails, `xrayStartedAt` so the master detects resets exactly instead of guessing from a drop, `configRevision`, the revision of the config the agent holds, which tells the master whether a push is due, and `sidecarsRevision` and `decoyRevision`, the same for the helper programs and the decoy, and `decoySites`, the digests of the decoy sites the agent holds whole.                                                                                                                                                                 |
+| `GET /v1/status`             | Agent version, hostname, GUID, config revision, Xray version/state/error, CPU, memory, uptime, interface throughput, and how the engines of the Telegram web proxy stand. This is the heartbeat.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /v1/stats`              | Cumulative counters since Xray started: per inbound tag and per user email (up/down), online emails, `xrayStartedAt` so the master detects resets exactly instead of guessing from a drop, `configRevision`, the revision of the config the agent holds, which tells the master whether a push is due, and `sidecarsRevision`, `decoyRevision` and `tproxyRevision`, the same for the helper programs, the decoy and the Telegram web proxy, and `decoySites`, the digests of the decoy sites the agent holds whole.                                                                                                                       |
 | `POST /v1/restart`           | Restart Xray with the last good config. Answers 409 before any config exists and 500 when the core does not come back; 422 only ever means a refused push.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /v1/geo`                | The `*.dat` files in the agent's asset folder, with their sizes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PUT /v1/geo?name=&sha256=`  | Stores one geo file. The body is the file, gzip-encoded when `Content-Encoding: gzip` says so. The agent hashes what it unpacked and refuses (400) a name that is no `*.dat` file name or a body that does not match `sha256`, refuses (413) more than 256 MiB, and swaps the file in by renaming, so the core never reads half of one. It does not restart the core.                                                                                                                                                                                                                                                                      |
 | `POST /v1/update`            | Starts the self-update: downloads the installer from its fixed address, refuses (409) while a run is on or when the agent was not installed by it, and runs it as a transient systemd unit of its own, because the installer stops this very agent. `dev=true` moves to the rolling dev channel. Answers the run as `{runId, state: pending}`.                                                                                                                                                                                                                                                                                             |
 | `GET /v1/update`             | How the last run ended: `none`, `pending`, `success` or `failed`, with the installer's exit code. The unit writes it when the installer ends, so the new agent can answer it.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `PUT /v1/sidecars`           | Body `{enabled: [...]}`: the helper programs the agent runs, which replaces the list it had (an empty one stops them all). Answers at once, before an install has run, with `{revision, enabled, states}`; 400 for a name it does not know. See [Helper programs](#helper-programs).                                                                                                                                                                                                                                                                                                                                                       |
+| `PUT /v1/tproxy`             | Body `{inbounds: [{id, tag, clients: [{name, secret}]}]}`: the Telegram web proxy inbounds of the node, which replace the list it had (none stops them all). Answers at once, before an engine has started, with `{revision, engines}`; 400 for a list it cannot serve. See [Telegram web proxy](#telegram-web-proxy).                                                                                                                                                                                                                                                                                                                     |
 | `PUT /v1/decoy`              | Body `{mode, template, proxyUrl, site, domain, cert, email, certFile, keyFile, port}`: the decoy the agent serves, which replaces the one it had (no mode stops it). Answers at once, before the listener is up, with `{revision, spec, state}`; 400 for a decoy it cannot serve, which includes a `site` it does not hold. See [Decoy site](#decoy-site).                                                                                                                                                                                                                                                                                 |
 | `PUT /v1/decoy/site?sha256=` | Stores the zip of a decoy site. The body is the zip as it is, and `sha256` is its digest, which names the site from then on. The agent hashes what it read and refuses (400) a body that does not match, one that is empty or no zip, and a zip that is not a site (the checks of the panel's own decoy upload: at most 2000 files, paths that stay inside, an `index.html` at the root or inside one folder), and refuses (413) more than 64 MiB. It unpacks the zip into a folder of its own, so the site that is served is never touched, and leaves a site it holds as it is. Answers `{sha256, size}`. See [Decoy site](#decoy-site). |
 | `GET /v1/logs?count=&level=` | The newest lines of the agent's own log, newest first, which holds what its core printed too. `count` is at most 1000 (100 by default), `level` is `debug`, `info`, `notice`, `warning` or `error` (`err` too, as the panel's own log dialog says it).                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -234,6 +236,31 @@ and tells the name of the account, never the password, as `adguardUser` in the s
 listener is not started until AdGuard Home runs and is stopped when it does not, for the same reason, and
 while it installs, which takes a few minutes, the state of the decoy is `starting` and says what it waits
 for; if AdGuard Home cannot be installed it is `failed`, with the reason.
+
+### Telegram web proxy
+
+An agent serves the `tproxy` inbounds of its node (linux/amd64 only) with the package the panel uses
+(`internal/tproxy`): one tproxy-server relay for the node and one MTProxy engine for each inbound, beside the
+core and not through it. It needs the decoy, which is its public door. The decoy adds the relay to the routes
+of its listener as the panel's reverse proxy does: a request with the capability of a client, or under the
+relay's `api/v1` path, which the relay authorizes itself, is passed to it, and everything else is the decoy.
+So what reaches the decoy from outside is what reaches the proxy: a REALITY inbound on 443 whose target is
+the decoy, as above. The links of the clients name the domain of the node's decoy, so the panel refuses an
+inbound on a node that has no decoy with a domain. The node also needs `nft` (nftables), which keeps the
+engine's ports to the loopback; without it the engine fails with that reason. The two programs ship in the
+release archive and the installer puts them beside the core.
+
+The list is not part of the Xray config. The master sends it with `PUT /v1/tproxy` when `tproxyRevision` of
+`GET /v1/stats` is not the one of the list it wants, the revision of an empty list being empty, so an agent
+from before the endpoint is left alone while its node holds no such inbound and is told it is too old once it
+does. The list holds the clients of each enabled inbound that are on and have a secret, so a client that is
+switched off or has expired is gone from the next one. The agent keeps it in `tproxy.json` of its state folder,
+with owner-only access since it holds the secrets, and serves it from boot; a loop looks at it every 10 seconds,
+and the agent fetches Telegram's two files (`proxy-secret` and `proxy-multi.conf`) when it has none. It does
+not start an engine whose host cannot reach Telegram, as on the panel. `GET /v1/status` carries how each
+engine stands, running or why not, and the inbounds list shows it. Routing through Xray is refused for an
+inbound on a node, as the bridge runs on the panel's host. The engine counts nothing per client, so the
+node's proxy adds no traffic to clients and marks nobody online. Stopping the agent stops the engines.
 
 ### Geo files
 
@@ -525,7 +552,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/kuzzrus/3x-ui-awg/main/insta
 
 The installer asks for the bundle, checks it before it touches anything, downloads the
 release archive for the node's CPU (verifying its SHA-256), installs the agent and the
-Xray core, and starts `x-ui-agent.service`. Options: `--bundle-file`, `--version <tag>`
+Xray core, the two programs of the Telegram web proxy where the archive carries them (amd64),
+and starts `x-ui-agent.service`. Options: `--bundle-file`, `--version <tag>`
 (`dev-latest` follows the per-commit builds), `--tarball <path>` for a node that cannot
 reach GitHub, and `--uninstall` (`--yes` skips the question). While the latest stable
 release predates the agent, a run without `--version` installs `dev-latest` instead and
@@ -597,6 +625,8 @@ says so; a tag or archive given explicitly is never swapped.
     the node's page could say so, as it does for an outbound that its config lacks.
 18. **Nodes in the Xray balancer**. Done for the panel's own core: a balancer of the template sends traffic out through
     nodes. Later: an agent node that forwards to other nodes, which needs the outbounds in its config.
+19. **Telegram web proxy**. Done: `tproxy` inbounds on an agent node, served behind its decoy and set with
+    `PUT /v1/tproxy`. Later: routing them through Xray, and a sign that anyone is connected.
 
 ## Open questions
 

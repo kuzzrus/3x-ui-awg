@@ -439,7 +439,7 @@ func (l *Local) ensureTproxy(ib *model.Inbound) error {
 		return errors.New("tproxy: front proxy domain is not configured")
 	}
 	defer l.reloadFrontProxy()
-	inst, ok := tproxy.InstanceFromInbound(ib)
+	inst, ok := tproxy.InstanceFromSettings(ib.Id, ib.Tag, ib.Settings)
 	if !ok {
 		tproxy.GetManager().Remove(hostname, ib.Id)
 		return nil

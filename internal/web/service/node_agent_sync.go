@@ -28,6 +28,7 @@ type AgentSyncService struct {
 	xrayService    XrayService
 	settingService SettingService
 	nodeService    NodeService
+	inboundService InboundService
 
 	mu     sync.Mutex
 	agents map[int]*agentSyncState
@@ -45,6 +46,7 @@ type agentSyncState struct {
 	geoSent        map[string]string // digest of each blocklist file the agent took last, for an agent that gives none
 	sidecarsRetry  time.Time         // the helper programs are not sent again before then
 	decoyRetry     time.Time         // nor the decoy
+	tproxyRetry    time.Time         // nor the Telegram proxy inbounds
 	sendingSite    bool              // a decoy site is on its way
 	siteFailures   int               // sends of it that failed in a row
 	siteRetryAt    time.Time
@@ -65,11 +67,12 @@ func (s *AgentSyncService) stateFor(nodeID int) *agentSyncState {
 	return st
 }
 
-// Sync keeps an agent on the helper programs, the decoy and the config its node asks for; stats is the
-// agent's report this tick, nil if unreadable.
+// Sync keeps an agent on the helper programs, the decoy, the Telegram proxy inbounds and the config its node
+// asks for; stats is the agent's report this tick, nil if unreadable.
 func (s *AgentSyncService) Sync(ctx context.Context, rt *runtime.AgentRuntime, n *model.Node, stats *agentproto.Stats) error {
 	now := time.Now()
-	return errors.Join(s.syncSidecars(ctx, rt, n, stats, now), s.syncDecoy(ctx, rt, n, stats, now), s.syncConfig(ctx, rt, n, stats))
+	return errors.Join(s.syncSidecars(ctx, rt, n, stats, now), s.syncDecoy(ctx, rt, n, stats, now),
+		s.syncTproxy(ctx, rt, n, stats, now), s.syncConfig(ctx, rt, n, stats))
 }
 
 // syncConfig pushes the config an agent should run when its node is dirty or the periodic comparison

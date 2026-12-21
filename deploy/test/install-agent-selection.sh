@@ -161,6 +161,41 @@ want_text "$name" "Cannot read the release archive"
 want_no_text "$name" "installed instead"
 want_downloads "$name" 2
 
+# The Telegram web proxy programs ship in the amd64 archive alone. Unpacking takes them when the archive lists them,
+# succeeds when it does not, and they are put beside the core.
+for archive_dir in proxy plain; do
+    mkdir -p "$TMP/$archive_dir/x-ui/bin"
+    echo 'agent' > "$TMP/$archive_dir/x-ui/x-ui-agent"
+    echo 'core' > "$TMP/$archive_dir/x-ui/bin/xray-linux-amd64"
+    echo 'geo' > "$TMP/$archive_dir/x-ui/bin/geoip.dat"
+done
+printf '#!/bin/sh\nrelay\n' > "$TMP/proxy/x-ui/bin/tproxy-linux-amd64"
+printf '#!/bin/sh\nengine\n' > "$TMP/proxy/x-ui/bin/mtproxy-linux-amd64"
+tar -czf "$TMP/proxy.tgz" -C "$TMP/proxy" x-ui
+tar -czf "$TMP/plain.tgz" -C "$TMP/plain" x-ui
+
+# install_from unpacks $1 as install_agent does and puts the sidecar programs into $2.
+install_from() {
+    work=$(mktemp -d "$TMP/work.XXXXXX")
+    archive="$1"
+    INSTALL_DIR="$2"
+    mkdir -p "$INSTALL_DIR/bin"
+    rc=0
+    out=$( (unpack_archive && put_sidecar_programs) 2>&1) || rc=$?
+}
+
+name="an archive with the Telegram web proxy programs"
+install_from "$TMP/proxy.tgz" "$TMP/installed"
+want_ok "$name"
+for program in tproxy-linux-amd64 mtproxy-linux-amd64; do
+    [[ -x "$TMP/installed/bin/$program" ]] || fail "$name: $program was not installed"
+done
+
+name="an archive without them"
+install_from "$TMP/plain.tgz" "$TMP/bare"
+want_ok "$name"
+[[ -z "$(ls -A "$TMP/bare/bin")" ]] || fail "$name: installed $(ls -A "$TMP/bare/bin")"
+
 # Sourcing installed nothing, and running the file still runs it however it is started.
 name="--help from a file"
 out=$(bash "$ROOT/install-agent.sh" --help) || fail "$name: exited $?"

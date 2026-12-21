@@ -445,7 +445,7 @@ export const sections: readonly Section[] = [
         responseSchema: 'TproxyEngine',
         responseSchemaArray: true,
         summary:
-          "Whether the engine of each enabled local Telegram web proxy (tproxy) inbound runs, and why not when it does not. reason is noClients (no client has a secret), noDomain (the reverse proxy has no domain), failed (detail is the engine's own error) or notStarted (the panel has not tried yet). Gathering it changes nothing.",
+          "Whether the engine of each enabled Telegram web proxy (tproxy) inbound runs, on this panel or on an agent node, and why not when it does not. reason is noClients (no client has a secret), noDomain (the reverse proxy has no domain), noDecoy (the node has no decoy with a domain), failed (detail is the engine's own error), notStarted (not tried yet) or nodeUnreported (the node has not reported it). Gathering it changes nothing.",
       },
       {
         method: 'GET',

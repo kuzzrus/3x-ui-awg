@@ -17,6 +17,9 @@ func checkPlatform(goos, goarch string) error {
 	return fmt.Errorf("the Telegram web proxy is only available on linux/amd64 (this host is %s/%s)", goos, goarch)
 }
 
+// Supported says why this host cannot run the Telegram web proxy, and is nil when it can.
+func Supported() error { return platformCheck() }
+
 // dir is where every file this package writes lives, matching the
 // "sidecar owns a subdirectory of bin/" convention every other one uses.
 // Absolute: Start sets a child's cmd.Dir to this same value, and every path

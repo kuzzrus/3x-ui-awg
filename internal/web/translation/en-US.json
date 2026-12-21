@@ -346,13 +346,16 @@
       "node": "Node",
       "deployTo": "Deploy to",
       "localPanel": "Local panel",
+      "nodeNoDecoy": "no decoy",
       "tproxyEngine": {
         "running": "Engine running",
         "stopped": "Engine stopped",
         "lastStartFailed": "Running, but the last start failed: {detail}",
         "noClients": "No client of this inbound has a Telegram secret that can connect, so there is nothing to run.",
         "noDomain": "The reverse proxy has no domain, which the Telegram web proxy needs. Set it in Settings, Reverse proxy.",
-        "notStarted": "The engine has not been started yet. The panel tries every few seconds."
+        "notStarted": "The engine has not been started yet. It is tried every few seconds.",
+        "noDecoy": "The node has no decoy with a domain, which the Telegram web proxy needs. Set the node's decoy on the Nodes page.",
+        "nodeUnreported": "The node has not reported this engine yet: it is offline, switched off, or has not taken the list yet."
       },
       "fallbacks": {
         "title": "Fallbacks",
@@ -621,6 +624,7 @@
         "tproxyRouteOutbound": "Outbound",
         "tproxyRouteOutboundHint": "Optional. Force Telegram traffic out through this outbound (or balancer). Leave empty to let your routing rules decide.",
         "tproxyRouteOutboundPlaceholder": "Use routing rules",
+        "tproxyOnNodeHint": "The node serves this proxy behind the domain of its decoy, which the links of clients name. Routing through Xray is not available on a node.",
         "visionTestseed": "Vision testseed",
         "version": "Version",
         "udpIdleTimeout": "UDP idle timeout (s)",

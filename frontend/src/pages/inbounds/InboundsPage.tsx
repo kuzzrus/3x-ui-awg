@@ -25,7 +25,7 @@ import {
 
 import { HttpUtil, Msg, SizeFormatter, RandomUtil } from '@/utils';
 import { buildClonePayload } from '@/lib/xray/inbound-clone';
-import { nodeHostsProtocol } from '@/lib/xray/node-protocols';
+import { nodeHostsProtocol, someNodeHostsProtocol } from '@/lib/xray/node-protocols';
 import {
   genAmneziaWGConfigs,
   genAmneziaWGLinks,
@@ -669,7 +669,7 @@ export default function InboundsPage({ summaryMode = false }: { summaryMode?: bo
       const needsHosts = (key === 'export' && !backendExport) || key === 'showInfo';
       const needsNodes =
         (needsHosts && dbInbound.nodeId != null) ||
-        (key === 'clone' && nodeHostsProtocol(dbInbound.protocol)) ||
+        (key === 'clone' && someNodeHostsProtocol(dbInbound.protocol)) ||
         key === 'move';
       if ((needsHosts || key === 'subs') && !defaultsReady) {
         messageApi.warning(defaultsError || t('loading'));
