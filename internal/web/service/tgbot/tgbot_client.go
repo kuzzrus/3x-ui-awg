@@ -208,7 +208,7 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 		}
 		subJsonURL = fmt.Sprintf("%s%s", subJsonURI, client.SubID)
 	} else {
-		subJsonURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subJsonPath, client.SubID)
+		subJsonURL = t.settingService.SubFormatURIBase(subDomain) + subJsonPath + client.SubID
 	}
 
 	if !subJsonEnable {

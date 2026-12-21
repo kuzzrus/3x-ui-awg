@@ -40,6 +40,30 @@ URLs and preview both bodies here:
 
 <SubscriptionBuilder />
 
+## Behind a reverse proxy
+
+Set **Reverse Proxy URI** (**Panel Settings → Subscription**) to the public address
+of the raw subscription, such as `https://sub.example.com/<sub-path>/`. The JSON and
+Clash links then use the same scheme and host on the subscription page, on the
+client's card and in the Telegram bot. Their own URI fields under **Sub Formats**
+override this.
+
+The panel's built-in reverse proxy forwards all three paths itself. A proxy of your
+own has to forward each path you hand out, not only `<sub-path>`. In nginx that is
+one block per path:
+
+```nginx
+# The same block for <sub-path> and, if you use it, <clash-path>.
+location ^~ /<json-path>/ {
+    proxy_pass http://127.0.0.1:<sub-port>;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+}
+```
+
+Use `https://` in `proxy_pass` when the subscription server has its own certificate.
+
 ## Rate limit
 
 Switch on **Subscription rate limit** to cap how often one client address may fetch
