@@ -1681,7 +1681,7 @@ func tproxyRoutesThroughXray(inbound *model.Inbound) bool {
 // routed-but-portless inbound), differing only in which package's
 // FreeLocalPort allocates the port. See internal/web/service/xray.go's
 // injectTproxyEgress for the other half (config generation) and
-// internal/tproxy/manager.go's InstanceFromInbound for the third
+// internal/tproxy/manager.go's InstanceFromSettings for the third
 // (nftables egress redirect) -- all three read these same two keys
 // independently from the same stored settings.
 func (s *InboundService) normalizeTproxyXrayPort(inbound *model.Inbound, oldSettings string) error {
