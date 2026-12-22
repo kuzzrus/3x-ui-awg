@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"regexp"
@@ -2662,6 +2663,16 @@ func (s *SettingService) BuildSubURIBase(host string) string {
 	return fmt.Sprintf("%s://%s:%d", scheme, subDomain, subPort)
 }
 
+// SubFormatURIBase starts the JSON and Clash links that have no URI of their own: the scheme and
+// host of the raw subscription's URI, so they follow its reverse proxy, else BuildSubURIBase.
+func (s *SettingService) SubFormatURIBase(host string) string {
+	subURI, _ := s.GetSubURI()
+	if u, err := url.Parse(subURI); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return s.BuildSubURIBase(host)
+}
+
 type PanelSubscriptionLinks struct {
 	Enable     bool
 	JSONEnable bool
@@ -2684,16 +2695,13 @@ func (s *SettingService) GetPanelSubscriptionLinks(host string) (PanelSubscripti
 	if links.JSONURI, err = s.GetSubJsonURI(); err != nil {
 		return links, err
 	}
-	if (links.Enable && links.URI == "") || (links.JSONEnable && links.JSONURI == "") {
-		base := s.BuildSubURIBase(host)
-		if links.Enable && links.URI == "" {
-			path, _ := s.GetSubPath()
-			links.URI = base + path
-		}
-		if links.JSONEnable && links.JSONURI == "" {
-			path, _ := s.GetSubJsonPath()
-			links.JSONURI = base + path
-		}
+	if links.Enable && links.URI == "" {
+		path, _ := s.GetSubPath()
+		links.URI = s.BuildSubURIBase(host) + path
+	}
+	if links.JSONEnable && links.JSONURI == "" {
+		path, _ := s.GetSubJsonPath()
+		links.JSONURI = s.SubFormatURIBase(host) + path
 	}
 	return links, nil
 }
@@ -2746,7 +2754,7 @@ func (s *SettingService) GetDefaultSettings(host string) (any, error) {
 	result["subJsonURI"] = links.JSONURI
 	if result["subClashEnable"].(bool) && result["subClashURI"].(string) == "" {
 		path, _ := s.GetSubClashPath()
-		result["subClashURI"] = s.BuildSubURIBase(host) + path
+		result["subClashURI"] = s.SubFormatURIBase(host) + path
 	}
 	return result, nil
 }
