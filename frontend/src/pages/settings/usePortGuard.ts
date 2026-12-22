@@ -62,7 +62,9 @@ export interface GuardRow extends GuardPort {
   closed: boolean;
 }
 
-const BASE = '/panel/api/xray/portguard';
+// The ports of the panel's own host, or of an agent node, which answer alike.
+const baseOf = (nodeId?: number) =>
+  nodeId === undefined ? '/panel/api/xray/portguard' : `/panel/api/nodes/portguard/${nodeId}`;
 const JSON_BODY = { headers: { 'Content-Type': 'application/json' } };
 // While a change waits to be confirmed the server may roll it back, so the page looks again every few seconds.
 const POLL_MS = 3000;
@@ -88,8 +90,8 @@ function wholeStatus(obj: Partial<GuardStatus>): GuardStatus {
   };
 }
 
-async function fetchStatus(): Promise<GuardStatus> {
-  const msg = await HttpUtil.get<GuardStatus>(BASE, undefined, { silent: true });
+async function fetchStatus(base: string): Promise<GuardStatus> {
+  const msg = await HttpUtil.get<GuardStatus>(base, undefined, { silent: true });
   if (!msg?.success || !msg.obj) throw new Error(msg?.msg || 'Failed to fetch the closed ports');
   return wholeStatus(msg.obj);
 }
@@ -124,11 +126,13 @@ function rowsOf(status: GuardStatus): GuardRow[] {
   return out.sort((a, b) => a.port - b.port || a.proto.localeCompare(b.proto));
 }
 
-export function usePortGuard() {
+export function usePortGuard(nodeId?: number) {
+  const base = baseOf(nodeId);
+  const queryKey = nodeId === undefined ? keys.xray.portGuard() : keys.nodes.portGuard(nodeId);
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: keys.xray.portGuard(),
-    queryFn: fetchStatus,
+    queryKey,
+    queryFn: () => fetchStatus(base),
     refetchInterval: (q) => (q.state.data?.pending ? POLL_MS : false),
   });
   const status = query.data ?? null;
@@ -168,7 +172,7 @@ export function usePortGuard() {
   const previewMutation = useMutation({
     mutationFn: async () => {
       const msg = await HttpUtil.post<GuardPlan>(
-        BASE + '/plan',
+        base + '/plan',
         { ports: desired },
         { ...JSON_BODY, silent: true },
       );
@@ -183,12 +187,12 @@ export function usePortGuard() {
   // The answer of an action is the new status, which takes the place of the one on the page.
   const action = useMutation({
     mutationFn: async ({ path, body }: { path: string; body?: unknown }) => {
-      const msg = await HttpUtil.post<GuardStatus>(BASE + path, body, body ? JSON_BODY : {});
+      const msg = await HttpUtil.post<GuardStatus>(base + path, body, body ? JSON_BODY : {});
       if (!msg?.success || !msg.obj) throw new Error(msg?.msg || 'Failed');
       return wholeStatus(msg.obj);
     },
     onSuccess: (next) => {
-      queryClient.setQueryData(keys.xray.portGuard(), next);
+      queryClient.setQueryData(queryKey, next);
       setEdit(null);
     },
   });

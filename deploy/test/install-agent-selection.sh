@@ -196,6 +196,22 @@ install_from "$TMP/plain.tgz" "$TMP/bare"
 want_ok "$name"
 [[ -z "$(ls -A "$TMP/bare/bin")" ]] || fail "$name: installed $(ls -A "$TMP/bare/bin")"
 
+name="uninstall takes the agent's certificate rule out of ufw, and no other"
+: > "$TMP/ufw-calls"
+ufw() {
+    if [[ "$*" == "show added" ]]; then
+        printf '%s\n' "Added user rules (see 'ufw status' for running firewall):" \
+            "ufw allow 22/tcp" \
+            "ufw allow 80/tcp comment 'x-ui acme 1700000000'" \
+            "ufw allow 8443/tcp comment 'mine'"
+        return
+    fi
+    echo "$*" >> "$TMP/ufw-calls"
+}
+remove_certificate_rules
+[[ "$(cat "$TMP/ufw-calls")" == "--force delete allow 80/tcp" ]] || fail "$name: ran $(cat "$TMP/ufw-calls")"
+unset -f ufw
+
 # Sourcing installed nothing, and running the file still runs it however it is started.
 name="--help from a file"
 out=$(bash "$ROOT/install-agent.sh" --help) || fail "$name: exited $?"

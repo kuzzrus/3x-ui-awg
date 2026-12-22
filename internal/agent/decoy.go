@@ -74,6 +74,8 @@ type decoyHost struct {
 	privateProxy bool
 	// routes is where the listener also sends requests: the Telegram proxy relay, nothing when nil.
 	routes func() frontproxy.Config
+	// firewall lets the certificate challenge through ufw for the time of an attempt, nothing when nil.
+	firewall frontproxy.PortOpener
 
 	mu      sync.Mutex
 	spec    agentproto.DecoySpec  // what is wanted
@@ -351,6 +353,7 @@ func (h *decoyHost) optionsOf(spec agentproto.DecoySpec) (frontproxy.Options, *h
 		TLS: frontproxy.TLSSettings{
 			Mode: cert, Domain: spec.Domain, Email: spec.Email,
 			CertFile: spec.CertFile, KeyFile: spec.KeyFile, StorageDir: h.storage,
+			Firewall: h.firewall,
 		},
 	}, nil
 }

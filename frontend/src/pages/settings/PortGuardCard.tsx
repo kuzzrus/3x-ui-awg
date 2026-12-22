@@ -26,22 +26,32 @@ const POLICY_LABEL: Record<FirewallPolicy, string> = {
   '': 'pages.settings.frontProxy.portGuard.policyUnknown',
 };
 
+// The texts that name the panel and its host, and what says the same of an agent node.
+const HOST_TEXT = {
+  noNft: 'pages.settings.frontProxy.portGuard.noNft',
+  pendingDesc: 'pages.settings.frontProxy.portGuard.pendingDesc',
+  firewallUnreadable: 'pages.settings.frontProxy.portGuard.firewallUnreadable',
+  firewallNone: 'pages.settings.frontProxy.portGuard.firewallNone',
+  recoveryCommand: 'x-ui setting -openClosedPorts',
+};
+const NODE_TEXT: typeof HOST_TEXT = {
+  noNft: 'pages.nodes.agent.ports.noNft',
+  pendingDesc: 'pages.nodes.agent.ports.pendingDesc',
+  firewallUnreadable: 'pages.nodes.agent.ports.firewallUnreadable',
+  firewallNone: 'pages.nodes.agent.ports.firewallNone',
+  recoveryCommand: '/usr/local/x-ui-agent/x-ui-agent -open-closed-ports',
+};
+
 // What the host's own firewall is, so that whoever closes ports here knows whether anything else filters them.
-function FirewallNote({ firewall }: { firewall: HostFirewall }) {
+function FirewallNote({ firewall, text }: { firewall: HostFirewall; text: typeof HOST_TEXT }) {
   const { t } = useTranslation();
   if (!firewall.readable) {
-    return (
-      <Typography.Text type="secondary">
-        {t('pages.settings.frontProxy.portGuard.firewallUnreadable')}
-      </Typography.Text>
-    );
+    return <Typography.Text type="secondary">{t(text.firewallUnreadable)}</Typography.Text>;
   }
   const filtering =
     firewall.managers.length > 0 || firewall.incoming4 === 'deny' || firewall.incoming6 === 'deny';
   if (!filtering) {
-    return (
-      <Alert type="info" showIcon title={t('pages.settings.frontProxy.portGuard.firewallNone')} />
-    );
+    return <Alert type="info" showIcon title={t(text.firewallNone)} />;
   }
   return (
     <Space wrap size={[8, 4]}>
@@ -60,10 +70,11 @@ function FirewallNote({ firewall }: { firewall: HostFirewall }) {
   );
 }
 
-// Closes ports of the host in the firewall; the engine, its 2-minute lease and the rules are internal/portguard's.
-export default function PortGuardCard() {
+// Closes ports of the host, or of an agent node, in the firewall; the engine and its 2-minute lease are internal/portguard's.
+export default function PortGuardCard({ nodeId }: { nodeId?: number }) {
   const { t } = useTranslation();
-  const guard = usePortGuard();
+  const text = nodeId === undefined ? HOST_TEXT : NODE_TEXT;
+  const guard = usePortGuard(nodeId);
   const { status, plan } = guard;
   const none = !status || guard.rows.length === 0;
 
@@ -141,9 +152,7 @@ export default function PortGuardCard() {
             }
           />
         )}
-        {status && !status.available && (
-          <Alert type="warning" showIcon title={t('pages.settings.frontProxy.portGuard.noNft')} />
-        )}
+        {status && !status.available && <Alert type="warning" showIcon title={t(text.noNft)} />}
         {status?.rulesMissing && (
           <Alert
             type="warning"
@@ -157,7 +166,7 @@ export default function PortGuardCard() {
             }
           />
         )}
-        {status && <FirewallNote firewall={status.firewall} />}
+        {status && <FirewallNote firewall={status.firewall} text={text} />}
         {status?.pending && (
           <Alert
             type="warning"
@@ -165,7 +174,7 @@ export default function PortGuardCard() {
             title={t('pages.settings.frontProxy.portGuard.pendingTitle', {
               time: mmss(guard.secondsLeft),
             })}
-            description={t('pages.settings.frontProxy.portGuard.pendingDesc')}
+            description={t(text.pendingDesc)}
             action={
               <Space>
                 <Button type="primary" size="small" loading={guard.busy} onClick={confirm}>
@@ -203,7 +212,7 @@ export default function PortGuardCard() {
         </Space>
         <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
           {t('pages.settings.frontProxy.portGuard.recovery')}{' '}
-          <Typography.Text code>x-ui setting -openClosedPorts</Typography.Text>
+          <Typography.Text code>{text.recoveryCommand}</Typography.Text>
         </Typography.Paragraph>
       </Space>
 

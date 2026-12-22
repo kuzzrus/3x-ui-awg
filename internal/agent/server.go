@@ -35,6 +35,7 @@ type Server struct {
 	sidecars *sidecarHost
 	decoy    *decoyHost
 	tproxy   *tproxyHost
+	guard    *guardHost
 	httpLog  serverLog
 	sys      sysSampler
 	routes   map[string]http.HandlerFunc
@@ -62,6 +63,10 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		// adguardLogin is the manager's, so a change of account stops and starts the one process the sidecar sees.
 		adguardLogin: adguard.GetManager().SetCredentials,
 	}
+	// The decoy's certificate is let through ufw for the time of an attempt, as the panel does for its own.
+	opener := newHostOpener()
+	s.decoy.firewall = opener
+	s.guard = newGuardHost(state, newGuardFirewall(), opener)
 	// The Telegram proxy sits behind the decoy: it takes its domain, and the decoy takes its routes.
 	s.tproxy = newTproxyHost(state, newLocalEngines(), s.decoy.Domain, s.decoy.Wake)
 	s.decoy.routes = s.tproxy.Routes
@@ -85,6 +90,11 @@ func NewServer(core *Core, state *State, secret string) (*Server, error) {
 		{http.MethodPut, agentproto.PathDecoySite, s.putDecoySite},
 		{http.MethodPut, agentproto.PathAdGuardLogin, s.putAdGuardLogin},
 		{http.MethodPut, agentproto.PathTproxy, s.putTproxy},
+		{http.MethodGet, agentproto.PathPortGuard, s.getPortGuard},
+		{http.MethodPost, agentproto.PathPortGuardPlan, s.postPortGuardPlan},
+		{http.MethodPost, agentproto.PathPortGuardApply, s.postPortGuardApply},
+		{http.MethodPost, agentproto.PathPortGuardConfirm, s.postPortGuardConfirm},
+		{http.MethodPost, agentproto.PathPortGuardRollback, s.postPortGuardRollback},
 	} {
 		s.routes[route.method+" "+route.path] = route.handler
 		s.paths[route.path] = true
@@ -116,12 +126,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	handler(w, r)
 }
 
-// RunHosts keeps the helper programs, the decoy and the Telegram proxy the master asked for running until ctx ends.
+// RunHosts keeps the helper programs, the decoy, the Telegram proxy and the closed ports as the master asked until ctx ends.
 func (s *Server) RunHosts(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.sidecars.Run(ctx) })
 	wg.Go(func() { s.decoy.Run(ctx) })
 	wg.Go(func() { s.tproxy.Run(ctx) })
+	wg.Go(func() { s.guard.Run(ctx) })
 	wg.Wait()
 }
 

@@ -311,6 +311,8 @@ The decoy needs a **domain** that points at the node and a certificate for it. L
 address** when that is a domain, and an IP address needs a domain given here. **Automatic** gets a certificate from
 Let's Encrypt over HTTP-01, so port 80 of the node must be free and reachable; if the name does not point at
 the node, or port 80 is shut, the chip beside the node says **certificate failed** and the tooltip says why.
+Where `ufw` is the node's firewall and blocks port 80, the agent lets it through for the length of each
+attempt and takes the rule out again, as the panel does for [its own certificate](/docs/operations/reverse-proxy#port-80-and-the-certificate).
 **Files on the node** uses a certificate and a key that are on the server already, given by absolute path. A
 probe that asks for another name than the domain gets no certificate at all. Each page looks a little
 different on each node, so two nodes do not serve the same bytes.
@@ -359,6 +361,26 @@ The node is sent the clients that can connect, so a client that is switched off 
 within seconds. The inbounds list tags the inbound **Engine running** or **Engine stopped**, with the
 reason on hover. The engine counts no traffic per client, so none is added to their usage, and the panel
 shows no online mark for a proxy on a node. Routing through Xray is not available on a node.
+
+### Closed ports on an agent node
+
+The lock icon on the row of an agent opens **Closed ports** for the server of that node, the same
+page as [Closing ports](/docs/operations/reverse-proxy#closing-ports) of the panel. It lists the ports
+of the node's enabled inbounds and the port of the agent, and closes the ones you tick in the node's
+firewall, with the same preview and the same confirmation: a change that closes an open port is rolled
+back after 2 minutes unless you confirm it, and the node does that itself, even if the panel can no
+longer reach it. SSH, `443/tcp` and the port of the agent can never be closed. What you close stays
+closed across restarts and reboots of the node, and the panel asks the node each time you open the
+page. An agent from before this feature is told to be too old until you update it.
+
+If a closed port cuts you off from something on the node, run this on it as root, over SSH:
+
+```bash
+/usr/local/x-ui-agent/x-ui-agent -open-closed-ports
+```
+
+It opens every port the agent closed. The node needs `nft` (nftables), and uninstalling the agent
+removes its rules.
 
 ## Managed hosts
 

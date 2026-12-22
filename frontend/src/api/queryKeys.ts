@@ -11,6 +11,7 @@ export const keys = {
     decoySites: () => ['nodes', 'decoySites'] as const,
     overview: () => ['nodes', 'overview'] as const,
     routing: () => ['nodes', 'routing'] as const,
+    portGuard: (id: number) => ['nodes', 'portGuard', id] as const,
   },
   hosts: {
     root: () => ['hosts'] as const,

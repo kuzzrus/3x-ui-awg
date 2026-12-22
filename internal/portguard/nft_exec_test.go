@@ -63,7 +63,7 @@ func TestNftFirewallAppliesTheRulesetThroughNft(t *testing.T) {
 	if got := strings.TrimSpace(readFile(t, args)); got != "-f -" {
 		t.Errorf("nft was run with %q, want \"-f -\"", got)
 	}
-	if got, want := readFile(t, stdin), renderRuleset(ports); got != want {
+	if got, want := readFile(t, stdin), renderRuleset(TableName, ports); got != want {
 		t.Errorf("nft read\n%s\nwant\n%s", got, want)
 	}
 }
@@ -245,5 +245,29 @@ func TestNftFirewallFindsNftWhereHostfwLooks(t *testing.T) {
 	t.Cleanup(hostfw.SetSearchDirs([]string{dir}))
 	if !(NftFirewall{}).Installed() || !(NftFirewall{}).Available() {
 		t.Error("nft is in a place that hostfw looks in, and the guard did not find it")
+	}
+}
+
+// An agent keeps its rules in a table of its own, so that it never replaces or removes those of a panel on the same host.
+func TestNftFirewallWithATableOfItsOwnKeepsToIt(t *testing.T) {
+	args, stdin := fakeNft(t, "")
+	fw := NftFirewall{Table: AgentTableName}
+	if err := fw.Apply(context.Background(), ports(TCP, 8443)); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if got := readFile(t, stdin); !strings.Contains(got, "add table inet x_ui_agent_portguard\n") || strings.Contains(got, "table inet x_ui_portguard") {
+		t.Errorf("nft read\n%s\nwant rules in x_ui_agent_portguard only", got)
+	}
+	if _, err := fw.Loaded(context.Background()); err != nil {
+		t.Fatalf("Loaded: %v", err)
+	}
+	if got := strings.TrimSpace(readFile(t, args)); got != "list table inet x_ui_agent_portguard" {
+		t.Errorf("nft was run with %q, want it asked for the agent's table", got)
+	}
+	if err := fw.Remove(context.Background()); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if got := strings.TrimSpace(readFile(t, args)); got != "delete table inet x_ui_agent_portguard" {
+		t.Errorf("nft was run with %q, want it to delete the agent's table", got)
 	}
 }

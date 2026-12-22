@@ -1763,7 +1763,16 @@
         "restarted": "Xray restarted on {name}",
         "restartConfirmTitle": "Restart Xray on \"{name}\"?",
         "restartConfirmContent": "The core restarts into the config the agent last ran, and every connection through this node drops for a moment.",
-        "logsTitle": "Log of {name}"
+        "logsTitle": "Log of {name}",
+        "ports": {
+          "action": "Closed ports",
+          "title": "Closed ports of {name}",
+          "desc": "Close public ports of this node in the firewall of its server, for example ones that are not in use any more. A closed port drops what other hosts begin towards it, including a connection they already have; the server's own traffic and its VPN interfaces are not affected. SSH, 443/tcp and the port the panel reaches the agent on can never be closed.",
+          "noNft": "nft (nftables) is not available to the agent on this node, so ports cannot be closed here.",
+          "pendingDesc": "Check that clients can still connect to this node. If something broke, do nothing: the change is rolled back by itself, even if the panel can no longer reach the node. Confirm only when everything works.",
+          "firewallUnreadable": "The firewall of the node could not be read: nft and iptables are missing, or the agent may not use them.",
+          "firewallNone": "The agent found no firewall that drops incoming traffic on the node (it does not follow rules that jump into chains of your own). A port that a service listens on is then reachable from the internet, unless the hosting provider filters it first."
+        }
       },
       "mtls": {
         "title": "Node mTLS",

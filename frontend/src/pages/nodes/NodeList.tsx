@@ -32,6 +32,7 @@ import {
   InfoCircleOutlined,
   KeyOutlined,
   LineChartOutlined,
+  LockOutlined,
   MinusSquareOutlined,
   SearchOutlined,
   MoreOutlined,
@@ -70,6 +71,7 @@ interface NodeListProps {
   onRepair: (node: NodeRecord) => void;
   onLogs: (node: NodeRecord) => void;
   onRestartXray: (node: NodeRecord) => void;
+  onPorts: (node: NodeRecord) => void;
   onDelete: (node: NodeRecord) => void;
   onProbe: (node: NodeRecord) => void;
   onToggleEnable: (node: NodeRecord, next: boolean) => void;
@@ -686,6 +688,7 @@ export default function NodeList({
   onRepair,
   onLogs,
   onRestartXray,
+  onPorts,
   onDelete,
   onProbe,
   onToggleEnable,
@@ -822,6 +825,11 @@ export default function NodeList({
                       label={t('pages.nodes.agent.restart')}
                       icon={<ReloadOutlined aria-hidden />}
                       onClick={() => onRestartXray(managed)}
+                    />
+                    <RowAction
+                      label={t('pages.nodes.agent.ports.action')}
+                      icon={<LockOutlined aria-hidden />}
+                      onClick={() => onPorts(managed)}
                     />
                     <RowAction
                       label={t('pages.nodes.agent.repair')}
@@ -1102,6 +1110,7 @@ export default function NodeList({
     onDelete,
     onEdit,
     onLogs,
+    onPorts,
     onProbe,
     onRepair,
     onRestart,

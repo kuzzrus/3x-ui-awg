@@ -31,6 +31,7 @@ import { agentEndpoint } from './agentFormValues';
 import AgentBundleModal, { type AgentPairingView } from './AgentBundleModal';
 import AgentRepairModal from './AgentRepairModal';
 import LogModal from '../index/LogModal';
+import PortGuardCard from '../settings/PortGuardCard';
 import type { AgentFormValues, AgentRepairValues } from '@/schemas/node';
 import SharedRoutingModal from './SharedRoutingModal';
 import { setMessageInstance } from '@/utils/messageBus';
@@ -115,6 +116,7 @@ export default function NodesPage() {
   // The log stays chosen while the dialog fades out, so its title does not flip to the panel's.
   const [logNode, setLogNode] = useState<NodeRecord | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [portsNode, setPortsNode] = useState<NodeRecord | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [restartingIds, setRestartingIds] = useState<ReadonlySet<number>>(new Set());
   const restartLocks = useRef(new Set<number>());
@@ -239,6 +241,8 @@ export default function NodesPage() {
         : undefined,
     [logNode, t],
   );
+
+  const onPorts = useCallback((node: NodeRecord) => setPortsNode(node), []);
 
   const onRestartXray = useCallback(
     (node: NodeRecord) => {
@@ -483,6 +487,7 @@ export default function NodesPage() {
                         onRepair={onRepair}
                         onLogs={onLogs}
                         onRestartXray={onRestartXray}
+                        onPorts={onPorts}
                         onDelete={onDelete}
                         onProbe={onProbe}
                         onToggleEnable={onToggleEnable}
@@ -534,6 +539,24 @@ export default function NodesPage() {
         <AgentBundleModal pairing={pairing} onClose={() => setPairing(null)} />
 
         <LogModal open={logOpen} onClose={() => setLogOpen(false)} source={logSource} />
+
+        <Modal
+          open={!!portsNode}
+          title={t('pages.nodes.agent.ports.title', { name: portsNode?.name ?? '' })}
+          footer={null}
+          width={900}
+          onCancel={() => setPortsNode(null)}
+          destroyOnHidden
+        >
+          {portsNode && (
+            <>
+              <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+                {t('pages.nodes.agent.ports.desc')}
+              </Typography.Paragraph>
+              <PortGuardCard nodeId={portsNode.id} />
+            </>
+          )}
+        </Modal>
 
         <Modal
           open={mtlsOpen}

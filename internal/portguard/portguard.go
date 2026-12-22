@@ -62,6 +62,16 @@ type Firewall interface {
 	Remove(ctx context.Context) error
 }
 
+// ruleWriter is a Firewall that can say what Apply would run.
+type ruleWriter interface{ Ruleset(ports []Port) string }
+
+func (m *Manager) ruleset(ports []Port) string {
+	if w, ok := m.fw.(ruleWriter); ok {
+		return w.Ruleset(ports)
+	}
+	return renderRuleset(TableName, ports)
+}
+
 // Refusal is a port that was asked for and cannot be closed.
 type Refusal struct {
 	Port   Port   `json:"port"`
@@ -146,7 +156,7 @@ func (m *Manager) planLocked(st State, desired []Port) Plan {
 	kept, refused := m.screen(desired)
 	baseline := confirmed(st)
 	// Lists, not nulls, in the JSON that the page reads.
-	p := Plan{Closed: kept, Close: []Port{}, Open: []Port{}, Refused: refused, WindowSeconds: int(LeaseWindow / time.Second), Ruleset: renderRuleset(kept)}
+	p := Plan{Closed: kept, Close: []Port{}, Open: []Port{}, Refused: refused, WindowSeconds: int(LeaseWindow / time.Second), Ruleset: m.ruleset(kept)}
 	if p.Closed == nil {
 		p.Closed = []Port{}
 	}

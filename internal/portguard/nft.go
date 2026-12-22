@@ -12,11 +12,11 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/hostfw"
 )
 
-// table is the nftables table this package owns, so that its rules are replaced or removed without touching the admin's own.
-const table = "x_ui_portguard"
-
-// TableName is that table's name, for a caller that has to leave it out of what it reads of the host's firewall.
-const TableName = table
+// TableName and AgentTableName are the nftables tables of the panel and of a node agent: each replaces or removes only its own.
+const (
+	TableName      = "x_ui_portguard"
+	AgentTableName = "x_ui_agent_portguard"
+)
 
 // nftTimeout bounds every call of nft.
 const nftTimeout = 5 * time.Second
@@ -30,7 +30,7 @@ func findNft() (string, error) { return hostfw.LookPath("nft") }
 
 // renderRuleset is the nft script that closes ports, or the one that removes the rules when there are none. A closed port drops
 // what a remote host begins towards it, and the packets of a connection it already has, which is what closing a port means.
-func renderRuleset(ports []Port) string {
+func renderRuleset(table string, ports []Port) string {
 	if len(ports) == 0 {
 		return fmt.Sprintf("delete table inet %s\n", table)
 	}
@@ -59,7 +59,20 @@ func renderRuleset(ports []Port) string {
 }
 
 // NftFirewall is the Firewall of the host: nft(8).
-type NftFirewall struct{}
+type NftFirewall struct {
+	// Table is the table the rules go in, TableName when empty.
+	Table string
+}
+
+func (f NftFirewall) table() string {
+	if f.Table == "" {
+		return TableName
+	}
+	return f.Table
+}
+
+// Ruleset is the script that Apply would give nft, or the one that removes the rules.
+func (f NftFirewall) Ruleset(ports []Port) string { return renderRuleset(f.table(), ports) }
 
 // Installed reports whether nft can be found at all.
 func (NftFirewall) Installed() bool {
@@ -80,14 +93,14 @@ func (NftFirewall) Available() bool {
 
 // Loaded reports whether the table of this package is in the kernel now. A host where nft is missing, or does not answer, cannot
 // say: that is an error, and not a no. The command runs in the C locale, so that "no such table" has the words it is told by.
-func (NftFirewall) Loaded(ctx context.Context) (bool, error) {
+func (f NftFirewall) Loaded(ctx context.Context) (bool, error) {
 	nft, err := findNft()
 	if err != nil {
 		return false, fmt.Errorf("portguard: nft (nftables) was not found: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, nftTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, nft, "list", "table", "inet", table)
+	cmd := exec.CommandContext(ctx, nft, "list", "table", "inet", f.table())
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -100,7 +113,7 @@ func (NftFirewall) Loaded(ctx context.Context) (bool, error) {
 }
 
 // Apply replaces the rules with the ones that close ports.
-func (NftFirewall) Apply(ctx context.Context, ports []Port) error {
+func (f NftFirewall) Apply(ctx context.Context, ports []Port) error {
 	nft, err := findNft()
 	if err != nil {
 		return fmt.Errorf("portguard: nft (nftables) was not found: %w", err)
@@ -108,7 +121,7 @@ func (NftFirewall) Apply(ctx context.Context, ports []Port) error {
 	ctx, cancel := context.WithTimeout(ctx, nftTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, nft, "-f", "-")
-	cmd.Stdin = strings.NewReader(renderRuleset(ports))
+	cmd.Stdin = strings.NewReader(f.Ruleset(ports))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("portguard: nft -f: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -117,14 +130,14 @@ func (NftFirewall) Apply(ctx context.Context, ports []Port) error {
 
 // Remove deletes the table; a table that is not there is what a host usually has, so it is not an error, and neither is a host
 // where nft cannot be found, which has no rules of ours (Installed tells the two apart for a caller that has to be sure).
-func (NftFirewall) Remove(ctx context.Context) error {
+func (f NftFirewall) Remove(ctx context.Context) error {
 	nft, err := findNft()
 	if err != nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, nftTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, nft, "delete", "table", "inet", table).CombinedOutput()
+	out, err := exec.CommandContext(ctx, nft, "delete", "table", "inet", f.table()).CombinedOutput()
 	if err != nil && !strings.Contains(string(out), "No such file or directory") {
 		return fmt.Errorf("portguard: nft delete table: %w: %s", err, strings.TrimSpace(string(out)))
 	}

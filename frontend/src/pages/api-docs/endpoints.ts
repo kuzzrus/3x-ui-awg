@@ -2970,6 +2970,63 @@ export const sections: readonly Section[] = [
         response: '{\n  "success": true,\n  "msg": "AdGuard Home login"\n}',
       },
       {
+        method: 'GET',
+        path: '/panel/api/nodes/portguard/:id',
+        summary:
+          "The ports closed in the firewall of an agent node, read from its agent: the same object as GET /panel/api/xray/portguard, with the ports of the node's enabled inbounds and of the agent as candidates. The ports that can never be closed are the SSH ports, 443/tcp and the port the panel reaches the agent on. A panel node is refused, and an agent from before the endpoint is reported as too old.",
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' }],
+        response:
+          '{\n  "success": true,\n  "obj": {\n    "available": true,\n    "closed": [{ "port": 8443, "proto": "tcp" }],\n    "pending": null,\n    "protected": [{ "port": 22, "proto": "tcp" }, { "port": 443, "proto": "tcp" }, { "port": 9443, "proto": "tcp" }],\n    "candidates": [\n      { "port": 8443, "proto": "tcp", "label": "xhttp (vless)", "inboundId": 3, "viaFrontProxy": false, "loopback": false, "closed": true, "protected": false },\n      { "port": 9443, "proto": "tcp", "label": "agent", "viaFrontProxy": false, "loopback": false, "closed": false, "protected": true }\n    ],\n    "leaseSeconds": 120,\n    "rulesMissing": false,\n    "firewall": { "readable": true, "managers": ["ufw"], "incoming4": "deny", "incoming6": "deny" }\n  }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/portguard/:id/plan',
+        summary:
+          'Say what closing exactly these ports on an agent node would do, and change nothing: the same answer as POST /panel/api/xray/portguard/plan.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' },
+          {
+            name: 'ports',
+            in: 'body (json)',
+            type: 'object[]',
+            desc: 'Array of {port, proto} entries, proto tcp or udp: all the ports that are to be closed, so an empty array opens every one.',
+          },
+        ],
+        body: '{\n  "ports": [{ "port": 8443, "proto": "tcp" }]\n}',
+        response:
+          '{\n  "success": true,\n  "obj": {\n    "closed": [{ "port": 8443, "proto": "tcp" }],\n    "close": [{ "port": 8443, "proto": "tcp" }],\n    "open": [],\n    "refused": [],\n    "lease": true,\n    "windowSeconds": 120,\n    "ruleset": "add table inet x_ui_agent_portguard\\n..."\n  }\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/portguard/:id/apply',
+        summary:
+          'Close exactly these ports in the firewall of an agent node. The agent keeps the lease: a change that closes a port that was not closed before is rolled back after 2 minutes unless it is confirmed, even if the panel can no longer reach the node. Answers with the same object as the status.',
+        params: [
+          { name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' },
+          {
+            name: 'ports',
+            in: 'body (json)',
+            type: 'object[]',
+            desc: 'Array of {port, proto} entries, proto tcp or udp: all the ports that are to be closed, so an empty array opens every one.',
+          },
+        ],
+        body: '{\n  "ports": [{ "port": 8443, "proto": "tcp" }]\n}',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/portguard/:id/confirm',
+        summary:
+          "Keep the change of an agent node's closed ports that waits to be confirmed. Answers with the same object as the status.",
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' }],
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/nodes/portguard/:id/rollback',
+        summary:
+          "Undo the change of an agent node's closed ports that waits to be confirmed, at once. Answers with the same object as the status.",
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Agent node ID.' }],
+      },
+      {
         method: 'POST',
         path: '/panel/api/nodes/restartXray/:id',
         summary:

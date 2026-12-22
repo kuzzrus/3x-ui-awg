@@ -107,6 +107,7 @@ function Fixture({ rtl, heldBack }: { rtl?: boolean; heldBack?: boolean }) {
           onEdit={noop}
           onRepair={noop}
           onLogs={noop}
+          onPorts={noop}
           onRestartXray={noop}
           onDelete={noop}
           onProbe={noop}

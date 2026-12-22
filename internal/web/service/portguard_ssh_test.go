@@ -12,19 +12,11 @@ import (
 
 const sshBanner = "SSH-2.0-OpenSSH_9.6\r\n"
 
-func forgetSSHVerdicts() {
-	sshVerdictsMu.Lock()
-	defer sshVerdictsMu.Unlock()
-	clear(sshVerdicts)
-}
+func forgetSSHVerdicts() { sshVerdicts = portguard.SSHVerdicts{} }
 
+// ageSSHVerdicts sets the clock past the time an answer is kept.
 func ageSSHVerdicts() {
-	sshVerdictsMu.Lock()
-	defer sshVerdictsMu.Unlock()
-	for p, v := range sshVerdicts {
-		v.at = v.at.Add(-sshVerdictKept - time.Second)
-		sshVerdicts[p] = v
-	}
+	sshVerdicts.Now = func() time.Time { return time.Now().Add(sshVerdictKept + time.Second) }
 }
 
 // greeter listens on a loopback port and says greeting to whoever connects, counting the connections; stop makes the port silent.

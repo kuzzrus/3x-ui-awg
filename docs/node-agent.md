@@ -109,6 +109,9 @@ HTTP status codes (no `{success,msg,obj}` envelope).
 | `PUT /v1/decoy`              | Body `{mode, template, proxyUrl, site, domain, cert, email, certFile, keyFile, port}`: the decoy the agent serves, which replaces the one it had (no mode stops it). Answers at once, before the listener is up, with `{revision, spec, state}`; 400 for a decoy it cannot serve, which includes a `site` it does not hold. See [Decoy site](#decoy-site).                                                                                                                                                                                                                                                                                 |
 | `PUT /v1/decoy/site?sha256=` | Stores the zip of a decoy site. The body is the zip as it is, and `sha256` is its digest, which names the site from then on. The agent hashes what it read and refuses (400) a body that does not match, one that is empty or no zip, and a zip that is not a site (the checks of the panel's own decoy upload: at most 2000 files, paths that stay inside, an `index.html` at the root or inside one folder), and refuses (413) more than 64 MiB. It unpacks the zip into a folder of its own, so the site that is served is never touched, and leaves a site it holds as it is. Answers `{sha256, size}`. See [Decoy site](#decoy-site). |
 | `GET /v1/logs?count=&level=` | The newest lines of the agent's own log, newest first, which holds what its core printed too. `count` is at most 1000 (100 by default), `level` is `debug`, `info`, `notice`, `warning` or `error` (`err` too, as the panel's own log dialog says it).                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /v1/portguard?probe=`   | The ports closed in the firewall of the node: `{available, closed, pending, protected, sshAnswering, agentPort, leaseSeconds, rulesMissing, firewall}`. `probe` is a comma list of TCP ports to ask whether sshd answers on. See [Closed ports](#closed-ports).                                                                                                                                                                                                                                                                                                                                                                            |
+| `POST /v1/portguard/plan`    | Body `{ports: [{port, proto}]}`: all the ports that are to be closed, so an empty list opens every one. Says what would change, and the nft rules, and changes nothing. `POST /v1/portguard/apply` takes the same body and does it; 400 for a port that may not be closed.                                                                                                                                                                                                                                                                                                                                                                 |
+| `POST /v1/portguard/confirm` | Keeps the change that waits to be confirmed; `POST /v1/portguard/rollback` undoes it at once. 409 when none waits.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `PUT /v1/adguard/login`      | Body `{user, password}`: the account of the AdGuard Home that the decoy runs, by the rules its own page keeps (a name of at most 64 characters, a password of 8 to 128). The agent stops AdGuard Home, rewrites its account with a hash of the password and starts it again. Answers `{user}`; 400 for an account it refuses and 409 while AdGuard Home is not installed. The password is in no answer and no log line. See [Decoy site](#decoy-site).                                                                                                                                                                                     |
 
 Any other path, wrong method, or failed auth answers the same bare 404, so a response
@@ -186,7 +189,8 @@ so a form that names no mode takes it off), and the master checks it on save the
 The listener must terminate real TLS, as the fallback hands over bytes still encrypted, so the decoy has a
 domain and a certificate: ACME over HTTP-01 on port 80 (`auto`, kept in the state folder, and it fails with the
 reason of the CA for a name that does not point at the node), or files that are on the node already
-(`manual`). It answers a ClientHello that names another domain with a failed handshake. The fallback
+(`manual`). Where `ufw` is the host firewall and blocks port 80, the agent lets it through for each attempt and takes the rule
+out again (`internal/hostfw`, as the panel does for itself; a node has no switch for it). It answers a ClientHello that names another domain with a failed handshake. The fallback
 target of a REALITY inbound of the node is `127.0.0.1` and the port, as on the panel: the inbound form fills it,
 and the domain as the SNI, when REALITY is chosen for an inbound deployed to a node that serves a decoy, and offers them again beside the target,
 with how the decoy stands. They are copied into the inbound: moving it to another node moves what came from a decoy and leaves what the operator wrote,
@@ -261,6 +265,20 @@ not start an engine whose host cannot reach Telegram, as on the panel. `GET /v1/
 engine stands, running or why not, and the inbounds list shows it. Routing through Xray is refused for an
 inbound on a node, as the bridge runs on the panel's host. The engine counts nothing per client, so the
 node's proxy adds no traffic to clients and marks nobody online. Stopping the agent stops the engines.
+
+### Closed ports
+
+An agent closes ports of its server in the firewall as the panel does for its own host (`internal/portguard`), in a table of
+its own, `x_ui_agent_portguard`, so an agent and a panel on one server never clear each other's rules. The list is not part of
+the Xray config and the master does not keep it: the agent saves it in `portguard.json` of its state folder, puts the rules back
+when it starts, and rolls a change that closes an open port back after 2 minutes unless it is confirmed, whether or not the
+master can still reach the node. SSH (read from `sshd_config`, and any port where sshd answers), `443/tcp` and the port the
+master reaches the agent on can never be closed; a node that dials the master has no port of its own to keep. The master lists
+the candidates, the ports of the node's enabled inbounds and the agent's own port, and asks the agent for the rest each time the
+page is opened; an agent from before the endpoint answers 404 and is reported as too old. Locked out of something on the node,
+run `/usr/local/x-ui-agent/x-ui-agent -open-closed-ports` as root: it forgets the closed ports and removes the table, and needs
+neither the master nor the pairing bundle. Uninstalling the agent removes the table too, and any port 80 rule of its
+own that a cut-off certificate attempt left in `ufw`.
 
 ### Geo files
 
@@ -568,6 +586,8 @@ says so; a tag or archive given explicitly is never swapped.
 
 - Open the agent's TCP port, printed at the end of the install, in the host firewall. It
   is the only port the master needs.
+- The other way round, the lock icon of the node's row closes ports of the server that nothing should reach, and
+  `x-ui-agent -open-closed-ports` opens them again over SSH. See [Closed ports](#closed-ports).
 - The Nodes page shows the log of an agent (`GET /v1/logs`) and restarts its core
   (`POST /v1/restart`) from the actions of its row, so a node that misbehaves can be looked
   at and kicked without a shell on it.
@@ -582,6 +602,7 @@ says so; a tag or archive given explicitly is never swapped.
 - A reboot starts the agent and its core from the last good config without the master.
 - `x-ui-agent -check-bundle -bundle-file <path>` validates a bundle and prints the
   address it names, or `pull` and the address of the master for a bundle of an agent that dials it.
+- `x-ui-agent -open-closed-ports` opens every port the agent closed and removes its rules.
 
 ## Phasing
 
