@@ -81,7 +81,7 @@ resolve_latest_tag() {
         echo "$tag"
         return 0
     fi
-    curl -Ls --retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60 "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/'
+    curl -Ls --retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60 "https://api.github.com/repos/${REPO}/releases/latest" | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
 }
 
 # A mismatch or a failed sidecar download aborts the install; only a 404 (releases
@@ -111,8 +111,11 @@ fetch_archive() {
         archive="$tarball"
         return 0
     fi
-    [[ -n "$tag" ]] || tag=$(resolve_latest_tag || true)
-    [[ -n "$tag" ]] || die "Could not work out the latest release"
+    if [[ -z "$tag" ]]; then
+        tag=$(resolve_latest_tag || true)
+        [[ -n "$tag" ]] || die "Could not work out the latest release"
+        [[ "$tag" =~ ^v?[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]] || die "GitHub returned an unexpected version: ${tag}"
+    fi
     url="https://github.com/${REPO}/releases/download/${tag}/x-ui-linux-$(arch).tar.gz"
     info "Downloading ${tag} for $(arch)"
     archive="$work/x-ui.tar.gz"
