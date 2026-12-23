@@ -1418,6 +1418,35 @@ export const MasterRoutingAckSchema = z.object({
 });
 export type MasterRoutingAck = z.infer<typeof MasterRoutingAckSchema>;
 
+export const MixedProxyAccountSchema = z.object({
+  number: z.number().int(),
+  pass: z.string(),
+  user: z.string(),
+});
+export type MixedProxyAccount = z.infer<typeof MixedProxyAccountSchema>;
+
+export const MixedProxyEndpointSchema = z.object({
+  address: z.string(),
+  links: z.array(z.lazy(() => MixedProxyLinkSchema)),
+});
+export type MixedProxyEndpoint = z.infer<typeof MixedProxyEndpointSchema>;
+
+export const MixedProxyLinkSchema = z.object({
+  account: z.number().int(),
+  http: z.string(),
+  plain: z.string(),
+  socks5: z.string(),
+  socks5h: z.string(),
+  telegram: z.string(),
+});
+export type MixedProxyLink = z.infer<typeof MixedProxyLinkSchema>;
+
+export const MixedProxyLinksSchema = z.object({
+  accounts: z.array(z.lazy(() => MixedProxyAccountSchema)),
+  endpoints: z.array(z.lazy(() => MixedProxyEndpointSchema)),
+});
+export type MixedProxyLinks = z.infer<typeof MixedProxyLinksSchema>;
+
 export const MsgSchema = z.object({
   msg: z.string(),
   obj: z.unknown(),
@@ -1652,9 +1681,16 @@ export const NodeSnapshotAttachmentSchema = z.object({
 });
 export type NodeSnapshotAttachment = z.infer<typeof NodeSnapshotAttachmentSchema>;
 
+export const NodeSnapshotInboundRefSchema = z.object({
+  id: z.number().int(),
+  token: z.string(),
+});
+export type NodeSnapshotInboundRef = z.infer<typeof NodeSnapshotInboundRefSchema>;
+
 export const NodeSnapshotStructureSchema = z.object({
   attachments: z.array(z.lazy(() => NodeSnapshotAttachmentSchema)),
-  inbounds: z.array(z.lazy(() => InboundSchema).nullable()),
+  inboundRefs: z.array(z.lazy(() => NodeSnapshotInboundRefSchema)).optional(),
+  inbounds: z.array(z.lazy(() => InboundSchema)).nullable(),
 });
 export type NodeSnapshotStructure = z.infer<typeof NodeSnapshotStructureSchema>;
 
@@ -2003,12 +2039,20 @@ export const SubBalancerSchema = z.object({
   inboundIds: z.array(z.number().int()),
   memberWeights: z.record(z.number().int(), z.number()).optional(),
   nodeIds: z.array(z.number().int()).optional(),
+  observatory: z.lazy(() => SubBalancerObservatorySchema).nullable().optional(),
   remark: z.string().max(256),
   sortOrder: z.number().int().min(1),
   strategy: z.enum(['leastLoad', 'leastPing', 'random', 'roundRobin']),
   updatedAt: z.number().int(),
 });
 export type SubBalancer = z.infer<typeof SubBalancerSchema>;
+
+export const SubBalancerObservatorySchema = z.object({
+  destination: z.string().optional(),
+  interval: z.string().optional(),
+  sampling: z.number().int().min(1).max(1000).optional(),
+});
+export type SubBalancerObservatory = z.infer<typeof SubBalancerObservatorySchema>;
 
 export const SubBalancerProblemSchema = z.object({
   code: z.string(),
@@ -2024,6 +2068,7 @@ export const SubBalancerWithProblemsSchema = z.object({
   inboundIds: z.array(z.number().int()),
   memberWeights: z.record(z.number().int(), z.number()).optional(),
   nodeIds: z.array(z.number().int()).optional(),
+  observatory: z.lazy(() => SubBalancerObservatorySchema).nullable().optional(),
   problems: z.array(z.lazy(() => SubBalancerProblemSchema)),
   remark: z.string().max(256),
   sortOrder: z.number().int().min(1),

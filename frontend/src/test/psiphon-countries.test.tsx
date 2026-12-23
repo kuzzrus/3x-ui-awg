@@ -112,7 +112,7 @@ function outboundOf(region: string, port: number) {
   return {
     tag: `psiphon-${region}`,
     protocol: 'socks',
-    settings: { servers: [{ address: '127.0.0.1', port }] },
+    settings: { address: '127.0.0.1', port },
   };
 }
 
@@ -216,7 +216,7 @@ describe('PsiphonCountries', () => {
       {
         tag: 'psiphon-DE',
         protocol: 'socks',
-        settings: { servers: [{ address: '127.0.0.1', port: 19101 }] },
+        settings: { address: '127.0.0.1', port: 19101 },
       },
     ]);
 
@@ -245,6 +245,27 @@ describe('PsiphonCountries', () => {
         {
           tag: 'psiphon-DE',
           protocol: 'socks',
+          settings: { address: '127.0.0.1', port: 19155 },
+        },
+      ],
+    });
+    const result = renderCountries(listOf(connected('DE', 19101)), stale);
+    await screen.findByText('Germany (DE)');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fix the port' }));
+    expect(result.template().outbounds?.[0]).toMatchObject({
+      settings: { address: '127.0.0.1', port: 19101 },
+    });
+    expect(screen.queryByRole('button', { name: 'Fix the port' })).toBeNull();
+  });
+
+  // Outbounds saved before the flat format carry the port in a servers list until the next save.
+  it('reads the port of a nested outbound and fixes it into the flat form', async () => {
+    const stale = template({
+      outbounds: [
+        {
+          tag: 'psiphon-DE',
+          protocol: 'socks',
           settings: { servers: [{ address: '127.0.0.1', port: 19155 }] },
         },
       ],
@@ -253,10 +274,26 @@ describe('PsiphonCountries', () => {
     await screen.findByText('Germany (DE)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Fix the port' }));
-    const outbound = result.template().outbounds?.[0] as {
-      settings: { servers: { port: number }[] };
-    };
-    expect(outbound.settings.servers[0].port).toBe(19101);
+    expect(result.template().outbounds?.[0]).toEqual({
+      tag: 'psiphon-DE',
+      protocol: 'socks',
+      settings: { address: '127.0.0.1', port: 19101 },
+    });
+  });
+
+  it('takes a nested outbound that points at its tunnel as right', async () => {
+    const current = template({
+      outbounds: [
+        {
+          tag: 'psiphon-DE',
+          protocol: 'socks',
+          settings: { servers: [{ address: '127.0.0.1', port: 19101 }] },
+        },
+      ],
+    });
+    renderCountries(listOf(connected('DE', 19101)), current);
+    await screen.findByText('Germany (DE)');
+
     expect(screen.queryByRole('button', { name: 'Fix the port' })).toBeNull();
   });
 

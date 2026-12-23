@@ -1,8 +1,9 @@
 package testport
 
 import (
-	"context"
+	"errors"
 	"net"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -44,22 +45,90 @@ func TestReservedPortsLieBelowTheRangeTheKernelHandsOut(t *testing.T) {
 func TestAPortAnotherSocketHoldsIsNotBindable(t *testing.T) {
 	port := TCPAndUDP(t)
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	for _, network := range []string{"tcp", "udp"} {
+		_, release, err := bind(network, addr)
+		if err != nil {
+			t.Fatalf("bind the reserved port for %s: %v", network, err)
+		}
+		if bindsOnEveryAddress(port, []string{network}) || bindsOnEveryAddress(port, []string{"tcp", "udp"}) {
+			t.Errorf("port %d counted as free while a socket holds its %s side", port, network)
+		}
+		release()
+	}
+}
 
-	tcp, err := listenConfig.Listen(context.Background(), "tcp", addr)
-	if err != nil {
-		t.Fatalf("listen on the reserved port: %v", err)
+// An inbound without a listen address binds every address, so a port held on another one stops
+// the core. Few held sockets, many draws: holding thousands would starve parallel packages.
+func TestReservedPortIsFreeOnEveryAddress(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux answers on 127.0.0.2 without configuration")
 	}
-	if bindable(port, true, false) || bindable(port, true, true) {
-		t.Errorf("port %d counted as free while a listener holds its TCP side", port)
+	cases := []struct {
+		name     string
+		reserve  func(testing.TB) int
+		networks []string
+	}{
+		{"TCP", TCP, []string{"tcp"}},
+		{"UDP", UDP, []string{"udp"}},
+		{"TCPAndUDP", TCPAndUDP, []string{"tcp", "udp"}},
 	}
-	_ = tcp.Close()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, network := range tc.networks {
+				for range 200 {
+					_, release, err := bind(network, "127.0.0.2:0")
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(release)
+				}
+			}
+			for range 2000 {
+				port := tc.reserve(t)
+				for _, network := range tc.networks {
+					_, release, err := bind(network, ":"+strconv.Itoa(port))
+					if err != nil {
+						t.Fatalf("%s() = %d, which a %s bind on every address refuses: %v", tc.name, port, network, err)
+					}
+					release()
+				}
+			}
+		})
+	}
+}
 
-	udp, err := listenConfig.ListenPacket(context.Background(), "udp", addr)
-	if err != nil {
-		t.Fatalf("bind the reserved port for UDP: %v", err)
-	}
-	defer udp.Close()
-	if bindable(port, false, true) || bindable(port, true, true) {
-		t.Errorf("port %d counted as free while a socket holds its UDP side", port)
+// BSD hands a wildcard bind a number another socket holds on 127.0.0.1, and offers numbers
+// in order, so a run of them comes back draw after draw. The draw is faked: it is the kernel's.
+func TestProbeSkipsARunOfPortsHeldOnLoopback(t *testing.T) {
+	for _, network := range []string{"tcp", "udp"} {
+		t.Run(network, func(t *testing.T) {
+			var kernel []int
+			for range 64 {
+				heldOnLoopback, release, err := bind(network, "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(release)
+				kernel = append(kernel, heldOnLoopback)
+			}
+			free, err := probe(kernelPort(network), network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kernel = append(kernel, free)
+			draw := func() (int, error) {
+				if len(kernel) == 0 {
+					return 0, errors.New("drew past the ports of this test")
+				}
+				port := kernel[0]
+				kernel = kernel[1:]
+				return port, nil
+			}
+
+			got, err := probe(draw, network)
+			if err != nil || got != free {
+				t.Fatalf("probe() = %d, %v; want %d, the only drawn port not held on 127.0.0.1", got, err, free)
+			}
+		})
 	}
 }

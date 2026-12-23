@@ -29,13 +29,11 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
           setTemplateSettings={vi.fn()}
           outboundsTraffic={[]}
           outboundTestStates={{}}
-          subscriptionTestStates={{}}
           testingAll={false}
           inboundTags={[]}
           isMobile={false}
           onResetTraffic={vi.fn()}
           onTest={onTest}
-          onTestSubscription={vi.fn()}
           onTestAll={vi.fn()}
           onShowWarp={vi.fn()}
           onShowNord={vi.fn()}
@@ -57,7 +55,7 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
     fireEvent.click(checkButton);
 
     expect(onTest).toHaveBeenCalledTimes(1);
-    expect(onTest.mock.calls[0][0]).toBe(2);
+    expect(onTest.mock.calls[0][0]).toEqual({ tag: 'proxy-b', protocol: 'vmess' });
   });
 
   it('probes the real array index from the mobile card list as well', () => {
@@ -71,13 +69,11 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
           setTemplateSettings={vi.fn()}
           outboundsTraffic={[]}
           outboundTestStates={{}}
-          subscriptionTestStates={{}}
           testingAll={false}
           inboundTags={[]}
           isMobile
           onResetTraffic={vi.fn()}
           onTest={onTest}
-          onTestSubscription={vi.fn()}
           onTestAll={vi.fn()}
           onShowWarp={vi.fn()}
           onShowNord={vi.fn()}
@@ -96,6 +92,6 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
     fireEvent.click(checkButton);
 
     expect(onTest).toHaveBeenCalledTimes(1);
-    expect(onTest.mock.calls[0][0]).toBe(2);
+    expect(onTest.mock.calls[0][0]).toEqual({ tag: 'proxy-b', protocol: 'vmess' });
   });
 });

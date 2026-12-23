@@ -3,6 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
@@ -1284,6 +1286,24 @@ func TestMarshalFinalMask_PutsUDPHopLast(t *testing.T) {
 	}
 }
 
+// xray-core 26.12.22 (#7532) relays a client's UDP through "turn", which dials its own socket: the
+// core refuses it anywhere but last, and a hop range beside it has no socket left to rotate.
+func TestMarshalFinalMask_PutsTurnLastAndAlone(t *testing.T) {
+	turn := map[string]any{"type": "turn", "settings": map[string]any{"servers": []any{
+		map[string]any{"server": "turn.test:3478", "username": "u", "password": "p"},
+	}}}
+	fm := map[string]any{"udp": []any{
+		turn,
+		map[string]any{"type": "salamander", "settings": map[string]any{"password": "s3cr3t"}},
+		udpHopMask("20000-30000"),
+	}}
+	out, ok := marshalFinalMask(fm)
+	want := `{"udp":[{"settings":{"password":"s3cr3t"},"type":"salamander"},{"settings":{"servers":[{"password":"p","server":"turn.test:3478","username":"u"}]},"type":"turn"}]}`
+	if !ok || out != want {
+		t.Fatalf("marshalFinalMask = %s, want %s", out, want)
+	}
+}
+
 func TestHasFinalMaskContent(t *testing.T) {
 	if hasFinalMaskContent(nil) {
 		t.Fatal("nil should not count as content")
@@ -1443,14 +1463,8 @@ func TestGenHysteriaLinkKeepsHopPortsWithExternalProxy(t *testing.T) {
 	}
 }
 
-// Every subscription fetch runs this lookup, so it must reach the memberships through the
-// subscriber: an index on client_inbounds led by inbound_id makes SQLite scan each inbound's instead.
-func TestSubscriptionInboundLookupStartsFromTheSubscriber(t *testing.T) {
-	initSubDB(t)
-	if database.IsPostgres() {
-		t.Skip("the plan shape is SQLite's; PostgreSQL plans from table statistics")
-	}
-	db := database.GetDB()
+func assertSubscriptionInboundLookupStartsFromSubscriber(t *testing.T, db *gorm.DB) {
+	t.Helper()
 	var query string
 	var vars []any
 	const capture = "test:capture_subscription_inbounds"
@@ -1461,7 +1475,7 @@ func TestSubscriptionInboundLookupStartsFromTheSubscriber(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Callback().Query().Remove(capture) })
+	defer func() { _ = db.Callback().Query().Remove(capture) }()
 
 	if _, err := NewSubService("").loadInboundsBySubId("any-sub"); err != nil {
 		t.Fatalf("loadInboundsBySubId: %v", err)
@@ -1482,4 +1496,36 @@ func TestSubscriptionInboundLookupStartsFromTheSubscriber(t *testing.T) {
 		steps = append(steps, row.Detail)
 	}
 	t.Fatalf("membership lookup is not by (client_id, inbound_id):\n%s", strings.Join(steps, "\n"))
+}
+
+// Every subscription fetch runs this lookup, so it must reach the memberships through the
+// subscriber: an index on client_inbounds led by inbound_id makes SQLite scan each inbound's instead.
+func TestSubscriptionInboundLookupStartsFromTheSubscriber(t *testing.T) {
+	initSubDB(t)
+	if database.IsPostgres() {
+		t.Skip("the plan shape is SQLite's; PostgreSQL plans from table statistics")
+	}
+	assertSubscriptionInboundLookupStartsFromSubscriber(t, database.GetDB())
+}
+
+func TestSubscriptionInboundLookupRecoversFromLegacySQLiteReverseIndex(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy-reverse-index.db")
+	dbtest.InitDB(t, dbPath)
+	if database.IsPostgres() {
+		t.Skip("SQLite-only leftover index cleanup check")
+	}
+	if err := database.GetDB().Exec("CREATE INDEX idx_client_inbounds_inbound_client ON client_inbounds (inbound_id, client_id)").Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		database.CloseDB()
+		if err := database.InitDB(dbPath); err != nil {
+			t.Fatal(err)
+		}
+		db := database.GetDB()
+		if db.Migrator().HasIndex(&model.ClientInbound{}, "idx_client_inbounds_inbound_client") {
+			t.Fatal("reopen left idx_client_inbounds_inbound_client behind on SQLite")
+		}
+		assertSubscriptionInboundLookupStartsFromSubscriber(t, db)
+	}
 }

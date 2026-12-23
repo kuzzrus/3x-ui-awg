@@ -24,7 +24,7 @@ import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import { FormProvider, useForm, useWatch, type FieldPath } from 'react-hook-form';
 
-import { HttpUtil, IntlUtil, RandomUtil, Wireguard } from '@/utils';
+import { deriveWireguardPublicKey, HttpUtil, IntlUtil, RandomUtil, Wireguard } from '@/utils';
 import { formatInboundLabel } from '@/lib/inbounds/label';
 import {
   generateMtprotoSecret,
@@ -1547,10 +1547,7 @@ export default function ClientFormModal({
                                 onChange={(e) => {
                                   const priv = e.target.value;
                                   methods.setValue('wgPrivateKey', priv);
-                                  methods.setValue(
-                                    'wgPublicKey',
-                                    priv ? Wireguard.generateKeypair(priv).publicKey : '',
-                                  );
+                                  methods.setValue('wgPublicKey', deriveWireguardPublicKey(priv));
                                 }}
                               />
                               <Button

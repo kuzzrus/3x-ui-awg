@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
-	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
@@ -36,7 +34,7 @@ func seedRoutingNode(t *testing.T, name string) *model.Node {
 }
 
 func TestSaveSharedRoutingKeepsTheOldPolicyWhenTheNewOneIsRefused(t *testing.T) {
-	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+	initRoutingDB(t)
 	svc := &NodeService{}
 	node := seedRoutingNode(t, "kept")
 	const policy = `[{"comment":"ads","domain":["geosite:category-ads-all"],"outboundTag":"blocked"}]`
@@ -63,7 +61,7 @@ func TestSaveSharedRoutingKeepsTheOldPolicyWhenTheNewOneIsRefused(t *testing.T) 
 }
 
 func TestDeliverSharedRoutingLeavesTheRecordAloneWhenTheNodeDidNotAnswer(t *testing.T) {
-	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+	initRoutingDB(t)
 	svc := &NodeService{}
 	node := seedRoutingNode(t, "silent")
 	if err := database.GetDB().Model(node).Updates(map[string]any{"routing_hash": "held", "routing_error": ""}).Error; err != nil {
@@ -86,7 +84,7 @@ func TestDeliverSharedRoutingLeavesTheRecordAloneWhenTheNodeDidNotAnswer(t *test
 }
 
 func TestDeliverSharedRoutingDropsAnAnswerFromAReplacedEnrollment(t *testing.T) {
-	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+	initRoutingDB(t)
 	svc := &NodeService{}
 	sampled := seedRoutingNode(t, "repointed")
 	// The operator points the row at another panel while the push is in flight.
@@ -109,7 +107,7 @@ func TestDeliverSharedRoutingDropsAnAnswerFromAReplacedEnrollment(t *testing.T) 
 // An agent node is not a panel, so there is nobody to push the shared rules to: it gets its routing with the config the
 // template renders for it, and a save that names one is refused before it changes anything.
 func TestSaveSharedRoutingRefusesAnAgentNode(t *testing.T) {
-	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+	initRoutingDB(t)
 	svc := &NodeService{}
 	panel := seedRoutingNode(t, "panel")
 	agent := seedRoutingNode(t, "agent")

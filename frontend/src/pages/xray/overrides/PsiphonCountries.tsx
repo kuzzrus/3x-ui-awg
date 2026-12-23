@@ -14,6 +14,7 @@ import {
 } from '@ant-design/icons';
 
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
+import { flatServerSettings } from '@/lib/xray/flat-server';
 import { syncObservatories } from '@/pages/xray/balancers/balancer-helpers';
 import { loopbackTagFor } from '@/pages/xray/balancers/balancer-loopback';
 import DeletionImpactList from '@/pages/xray/DeletionImpactList';
@@ -103,10 +104,10 @@ function outboundIndex(tt: XraySettingsValue | null, region: string): number {
 
 function outboundPort(tt: XraySettingsValue | null, region: string): number | null {
   const outbound = tt?.outbounds?.find((o) => o?.tag === outboundTag(region)) as
-    | { settings?: { servers?: { port?: number }[] } }
+    | { settings?: Record<string, unknown> }
     | undefined;
   if (!outbound) return null;
-  return outbound.settings?.servers?.[0]?.port ?? 0;
+  return Number(flatServerSettings(outbound.settings ?? {}).port) || 0;
 }
 
 export default function PsiphonCountries({
@@ -275,7 +276,7 @@ export default function PsiphonCountries({
       tt.outbounds.push({
         tag: outboundTag(country.region),
         protocol: 'socks',
-        settings: { servers: [{ address: '127.0.0.1', port: country.port }] },
+        settings: { address: '127.0.0.1', port: country.port },
       } as never);
     });
   }
@@ -285,12 +286,13 @@ export default function PsiphonCountries({
     const tag = outboundTag(country.region);
     onMutateTemplate((tt) => {
       const outbound = tt.outbounds?.find((o) => o?.tag === tag) as
-        | { settings?: { servers?: { address?: string; port?: number }[] } }
+        | { settings?: Record<string, unknown> }
         | undefined;
       if (!outbound) return;
       outbound.settings = {
-        ...outbound.settings,
-        servers: [{ address: '127.0.0.1', port: country.port }],
+        ...flatServerSettings(outbound.settings ?? {}),
+        address: '127.0.0.1',
+        port: country.port,
       };
     });
   }

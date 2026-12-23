@@ -1,4 +1,6 @@
-import { type AmneziawgServer, AmneziawgServerSchema } from '@/schemas/protocols/inbound/amneziawg';
+import type { z } from 'zod';
+
+import { AmneziawgServerSchema } from '@/schemas/protocols/inbound/amneziawg';
 
 /*
  * Client-side AmneziaWG obfuscation generator; its 3.1 set mirrors the ranges and
@@ -9,34 +11,35 @@ import { type AmneziawgServer, AmneziawgServerSchema } from '@/schemas/protocols
  * passes the Go-side ValidateObfuscation.
  */
 
-export type AwgObfuscation = Pick<
-  AmneziawgServer,
-  | 'jc'
-  | 'jmin'
-  | 'jmax'
-  | 's1'
-  | 's2'
-  | 's3'
-  | 's4'
-  | 'h1'
-  | 'h2'
-  | 'h3'
-  | 'h4'
-  | 'i1'
-  | 'i2'
-  | 'i3'
-  | 'i4'
-  | 'i5'
-  | 'headerProtectionKey'
-  | 'contentPaddingAddition'
-  | 'rekeyAfterTime'
-  | 'rekeyTimeout'
-  | 'rejectAfterTime'
-  | 'keepaliveTimeout'
-  | 'maxHandshakeAttempts'
-  | 'randomTrailers'
-  | 'disableCookies'
->;
+const ObfuscationSchema = AmneziawgServerSchema.pick({
+  jc: true,
+  jmin: true,
+  jmax: true,
+  s1: true,
+  s2: true,
+  s3: true,
+  s4: true,
+  h1: true,
+  h2: true,
+  h3: true,
+  h4: true,
+  i1: true,
+  i2: true,
+  i3: true,
+  i4: true,
+  i5: true,
+  headerProtectionKey: true,
+  contentPaddingAddition: true,
+  rekeyAfterTime: true,
+  rekeyTimeout: true,
+  rejectAfterTime: true,
+  keepaliveTimeout: true,
+  maxHandshakeAttempts: true,
+  randomTrailers: true,
+  disableCookies: true,
+});
+
+export type AwgObfuscation = z.infer<typeof ObfuscationSchema>;
 
 const randInt = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
@@ -112,6 +115,19 @@ const UNSET_AFTER_1_0 = {
 const offTransportLengths = (padding: number, messageSize: number, s4: number) =>
   (padding + messageSize - s4 - 32) % 16 !== 0;
 
+const HANDSHAKE_SIZES = { s1: 148, s2: 92, s3: 64 } as const;
+
+/** Whether the given handshake paddings of a profile stay off the transport grid of the S4 it saves. */
+export function handshakesOffTransportGrid(
+  server: unknown,
+  paddings: readonly (keyof typeof HANDSHAKE_SIZES)[],
+): boolean {
+  const parsed = ObfuscationSchema.safeParse(server ?? {});
+  if (!parsed.success) return true;
+  const o = parsed.data;
+  return paddings.every((s) => offTransportLengths(o[s], HANDSHAKE_SIZES[s], o.s4));
+}
+
 const generateAwgObfuscation20 = (): AwgObfuscation => {
   const s4 = randInt(12, 27);
   let handshake = generateJunkAndHandshakePadding();
@@ -136,33 +152,17 @@ const generateAwgObfuscation20 = (): AwgObfuscation => {
   };
 };
 
-const ObfuscationSchema = AmneziawgServerSchema.pick({
-  jc: true,
-  jmin: true,
-  jmax: true,
-  s1: true,
-  s2: true,
-  s3: true,
-  s4: true,
-  h1: true,
-  h2: true,
-  h3: true,
-  h4: true,
-  i1: true,
-  i2: true,
-  i3: true,
-  i4: true,
-  i5: true,
-  headerProtectionKey: true,
-  contentPaddingAddition: true,
-  rekeyAfterTime: true,
-  rekeyTimeout: true,
-  rejectAfterTime: true,
-  keepaliveTimeout: true,
-  maxHandshakeAttempts: true,
-  randomTrailers: true,
-  disableCookies: true,
-});
+const H_FIELDS = ['h1', 'h2', 'h3', 'h4'] as const;
+const V2_SIGNATURE_FIELDS = ['i1', 'i2', 'i3', 'i4', 'i5'] as const;
+const V3_STRING_FIELDS = [
+  'headerProtectionKey',
+  'contentPaddingAddition',
+  'rekeyAfterTime',
+  'rekeyTimeout',
+  'rejectAfterTime',
+  'keepaliveTimeout',
+  'maxHandshakeAttempts',
+] as const;
 
 /** The oldest client generation that reads every field the save would write: the draft goes through
  * the same schema as the save, so a cleared S3/S4 counts as its default. */
@@ -172,28 +172,23 @@ export function awgClientVersion(server: unknown): AwgClientVersion {
   if (!parsed.success) return '3.1';
   const o = parsed.data;
   const isSet = (v: string) => v !== '';
-  const v3Lines = [
-    o.headerProtectionKey,
-    o.contentPaddingAddition,
-    o.rekeyAfterTime,
-    o.rekeyTimeout,
-    o.rejectAfterTime,
-    o.keepaliveTimeout,
-    o.maxHandshakeAttempts,
-  ];
   // The save blanks spaces in these seven (it trims the key and canonicalizes the ranges), so they set nothing.
-  if (o.randomTrailers || o.disableCookies || v3Lines.some((v) => v.trim() !== '')) return '3.1';
-  const hRange = [o.h1, o.h2, o.h3, o.h4].some((h) => h.includes('-'));
-  const signature = [o.i1, o.i2, o.i3, o.i4, o.i5].some(isSet);
+  if (o.randomTrailers || o.disableCookies || V3_STRING_FIELDS.some((k) => o[k].trim() !== '')) {
+    return '3.1';
+  }
+  const hRange = H_FIELDS.some((k) => o[k].includes('-'));
+  const signature = V2_SIGNATURE_FIELDS.some((k) => isSet(o[k]));
   if (o.s3 > 0 || o.s4 > 0 || signature || hRange) return '2.0';
   return '1.0';
 }
 
-export function generateAwgObfuscation(version: AwgClientVersion = '3.1'): AwgObfuscation {
-  if (version === '1.0') {
-    return { ...UNSET_AFTER_1_0, ...generateJunkAndHandshakePadding(), ...generateHValues() };
-  }
-  if (version === '2.0') return generateAwgObfuscation20();
+const generateAwgObfuscation10 = (): AwgObfuscation => ({
+  ...UNSET_AFTER_1_0,
+  ...generateJunkAndHandshakePadding(),
+  ...generateHValues(),
+});
+
+const generateAwgObfuscation31 = (): AwgObfuscation => {
   const { jc, jmin, jmax, s1, s2 } = generateJunkAndHandshakePadding();
   const { h1, h2, h3, h4 } = generateHValues();
 
@@ -241,4 +236,14 @@ export function generateAwgObfuscation(version: AwgClientVersion = '3.1'): AwgOb
     randomTrailers: true,
     disableCookies: true,
   };
+};
+
+const AWG_OBFUSCATION_GENERATORS: Record<AwgClientVersion, () => AwgObfuscation> = {
+  '1.0': generateAwgObfuscation10,
+  '2.0': generateAwgObfuscation20,
+  '3.1': generateAwgObfuscation31,
+};
+
+export function generateAwgObfuscation(version: AwgClientVersion = '3.1'): AwgObfuscation {
+  return AWG_OBFUSCATION_GENERATORS[version]();
 }

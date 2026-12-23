@@ -22,13 +22,11 @@ function renderOutbounds(isMobile: boolean) {
         setTemplateSettings={vi.fn()}
         outboundsTraffic={[]}
         outboundTestStates={{}}
-        subscriptionTestStates={{}}
         testingAll={false}
         inboundTags={[]}
         isMobile={isMobile}
         onResetTraffic={vi.fn()}
         onTest={vi.fn()}
-        onTestSubscription={vi.fn()}
         onTestAll={vi.fn()}
         onShowWarp={vi.fn()}
         onShowNord={vi.fn()}

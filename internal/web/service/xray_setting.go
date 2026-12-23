@@ -19,6 +19,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/outboundcompat"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -77,6 +78,7 @@ func (s *XraySettingService) SaveXraySettingIfCurrent(ctx context.Context, base,
 	// back here. Strip it before validation/storage, otherwise we save
 	// garbage the next read can't recover from without this same call.
 	newXraySettings = UnwrapXrayTemplateConfig(newXraySettings)
+	newXraySettings, _ = outboundcompat.UpgradeTemplate(newXraySettings, outboundcompat.Upgrade)
 	var template xrayTemplate
 	if err := template.check(s, newXraySettings); err != nil {
 		return err
@@ -146,7 +148,10 @@ func (t *xrayTemplate) check(s *XraySettingService, raw string) error {
 		if err := validateXDriveInbound(inbound.Protocol, string(inbound.Settings), string(inbound.StreamSettings)); err != nil {
 			return common.NewError("xray template inbound \""+inbound.Tag+"\":", err)
 		}
-		if err := validateTunWfpBlockLeak(inbound.Protocol, string(inbound.Settings)); err != nil {
+		if err := validateVlessTestseed(inbound.Protocol, string(inbound.Settings)); err != nil {
+			return common.NewError("xray template inbound \""+inbound.Tag+"\":", err)
+		}
+		if err := validateTunSettings(inbound.Protocol, string(inbound.Settings)); err != nil {
 			return common.NewError("xray template inbound \""+inbound.Tag+"\":", err)
 		}
 	}
@@ -300,31 +305,14 @@ func shouldSkipLegacyUnencryptedOutboundRejection(coreVersion string, outbound [
 	return slices.ContainsFunc(legacyPrivateIPPrefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
-// unencryptedOutboundServerAddress reads the server address of a vless or trojan outbound in
-// any of the shapes the core loader accepts: flat, vless "vnext" or trojan "servers".
 func unencryptedOutboundServerAddress(outbound []byte) string {
-	type server struct {
-		Address string `json:"address"`
-	}
 	var probe struct {
 		Settings struct {
-			Address string   `json:"address"`
-			Vnext   []server `json:"vnext"`
-			Servers []server `json:"servers"`
+			Address string `json:"address"`
 		} `json:"settings"`
 	}
-	if json.Unmarshal(outbound, &probe) != nil {
-		return ""
-	}
-	switch {
-	case probe.Settings.Address != "":
-		return probe.Settings.Address
-	case len(probe.Settings.Vnext) > 0:
-		return probe.Settings.Vnext[0].Address
-	case len(probe.Settings.Servers) > 0:
-		return probe.Settings.Servers[0].Address
-	}
-	return ""
+	_ = json.Unmarshal(outbound, &probe)
+	return probe.Settings.Address
 }
 
 func compareXrayCoreVersions(a, b string) (int, bool) {

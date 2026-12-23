@@ -267,7 +267,7 @@ export default function PsiphonModal({
     onAddOutbound({
       tag: PSIPHON_TAG,
       protocol: 'socks',
-      settings: { servers: [{ address: '127.0.0.1', port: status.port }] },
+      settings: { address: '127.0.0.1', port: status.port },
     });
     messageApi.success(t('pages.xray.psiphon.outboundAdded'));
     onClose();
