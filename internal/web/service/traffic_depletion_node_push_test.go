@@ -51,6 +51,14 @@ func seedDepletedNodeClient(t *testing.T, nodeID, port int) {
 // one with no deadline, so a hanging node froze traffic accounting and client edits.
 func TestTrafficDisableNodePushLeavesWriterFreeAndGivesUp(t *testing.T) {
 	shortenTimeout(t, &nodeClientPushTimeout, time.Second)
+	// AddTraffic leaves a depletion delivery running that reads the timeout: join it before the restore.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := WaitRemoteDepletionDispatch(ctx); err != nil {
+			t.Errorf("join remote depletion dispatch: %v", err)
+		}
+	})
 	setupConflictDB(t)
 	StartTrafficWriter()
 	t.Cleanup(StopTrafficWriter)
