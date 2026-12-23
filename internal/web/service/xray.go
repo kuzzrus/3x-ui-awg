@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -29,6 +30,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/tuic"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/maskcompat"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/outboundcompat"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/streamcompat"
 	webruntime "github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -667,6 +670,13 @@ func inboundOwnWireguardClients(settings string) map[string]model.Client {
 // renderInboundConfig turns a stored inbound into the config Xray runs: its enabled clients, its
 // fallbacks, the fixes every stream setting gets, and how many clients it left out as depleted.
 func (s *XrayService) renderInboundConfig(db *gorm.DB, inbound *model.Inbound) (*xray.InboundConfig, int, error) {
+	if inbound.Protocol == model.VLESS {
+		// Heal raw VLESS testseed before fallback/map decoding can alter tokens or key order.
+		if sanitized, ok := model.SanitizeVlessInboundTestseed(inbound.Settings); ok {
+			logger.Warningf("Inbound %q: dropping invalid VLESS testseed so Xray-core falls back to defaults", inbound.Tag)
+			inbound.Settings = sanitized
+		}
+	}
 	if err := normalizeVlessFallbacks(inbound); err != nil {
 		return nil, 0, err
 	}
@@ -845,12 +855,13 @@ func (s *XrayService) renderInboundConfig(db *gorm.DB, inbound *model.Inbound) (
 
 		dropEmptyRandPackets(stream["finalmask"])
 
-		if dropped := stripIncompleteXmcMasks(stream); dropped > 0 {
-			logger.Warningf("Inbound %q: dropping %d XMC finalmask mask(s) without complete Minecraft profiles — reconfigure them to restore the obfuscation (see XTLS/Xray-core#6487)", inbound.Tag, dropped)
+		if dropped, reason := stripRefusedXmcMasks(stream); dropped > 0 {
+			logger.Warningf("Inbound %q: dropping %d XMC finalmask mask(s) Xray-core refuses — reconfigure them to restore the obfuscation: %v", inbound.Tag, dropped, reason)
 		}
 
 		// A row that skipped the save path can still carry an xdns shape older than 26.10.10.
 		maskcompat.UpgradeLegacyXdns(stream["finalmask"])
+		streamcompat.ReplaceRefusedValues(stream)
 
 		// xray-core v26.6.22 (#6258) renamed the XHTTP session keys and
 		// kept no fallback. Lift legacy sessionPlacement/sessionKey onto the
@@ -894,22 +905,14 @@ func (s *XrayService) newConfigFromTemplate(db *gorm.DB, scope configScope) (*xr
 	xrayConfig.Policy = ensureStatsPolicy(xrayConfig.Policy)
 	// The lists are compiled into geo files of the panel's asset folder; an agent node gets them with its config.
 	xrayConfig.RouterConfig = runtimeRouting(xrayConfig.RouterConfig, scope, template.adGuardTokens())
-	// What this panel's own masters sent is for its own core, not for the agent nodes it serves.
-	if !scope.agent {
-		masterRouting, err := masterRoutingRows(db)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		if xrayConfig.RouterConfig, err = mergeMasterRouting(xrayConfig.RouterConfig, masterRouting); err != nil {
-			return nil, nil, "", err
-		}
-	}
 	var left map[string][]string
 	xrayConfig.OutboundConfigs, left = scopeOutbounds(xrayConfig.OutboundConfigs, scope)
 	// A pasted or restored template can carry pre-#6258 XHTTP keys, a pre-26.10.10 xdns mask or a
 	// pre-26.9.9 quicParams.udpHop, which the core ignores, or a udphop not last, which it cannot dial.
+	xrayConfig.OutboundConfigs = sanitizeVlessOutboundTestseeds(xrayConfig.OutboundConfigs)
+	xrayConfig.OutboundConfigs = upgradeLegacyOutbounds(xrayConfig.OutboundConfigs)
 	xrayConfig.OutboundConfigs = healOutboundStreams(xrayConfig.OutboundConfigs,
-		liftXhttpSessionIDKeys, upgradeStreamLegacyXdns, upgradeStreamLegacyUDPHop, normalizeStreamUDPHop)
+		liftXhttpSessionIDKeys, upgradeStreamLegacyXdns, upgradeStreamLegacyUDPHop, normalizeStreamSocketMask)
 	var refused []string
 	xrayConfig.OutboundConfigs, refused = dropXDriveOutboundsRefusedByCore(xrayConfig.OutboundConfigs)
 	// What reached an outbound left out for the core is repaired like what reached one the scope left out.
@@ -918,6 +921,11 @@ func (s *XrayService) newConfigFromTemplate(db *gorm.DB, scope configScope) (*xr
 			left = map[string][]string{}
 		}
 		left[tag] = nil
+	}
+	sanitizeVlessInboundTestseeds(xrayConfig.InboundConfigs)
+	for i := range xrayConfig.InboundConfigs {
+		stream := &xrayConfig.InboundConfigs[i].StreamSettings
+		*stream = json_util.RawMessage(canonicalizeStream(string(*stream), streamcompat.ReplaceRefusedValues))
 	}
 	return xrayConfig, left, templateConfig, nil
 }
@@ -932,6 +940,7 @@ func mergeActiveSubscriptionOutbounds(db *gorm.DB, cfg *xray.Config, template st
 	}
 	if err == nil && (len(prepend) > 0 || len(appendList) > 0) {
 		mergeSubscriptionOutbounds(cfg, prepend, appendList)
+		cfg.OutboundConfigs = sanitizeVlessOutboundTestseeds(cfg.OutboundConfigs)
 	}
 	return nil
 }
@@ -1052,6 +1061,16 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 		}()
 		xrayConfig.OutboundConfigs = json_util.RawMessage(managed)
 		xrayConfig.OpenVPN = plan
+	}
+
+	// Masters' rules join once the outbound list is final, so a rule to a subscription
+	// outbound resolves, and before the bridges below put their own rules in front.
+	masterRouting, err := masterRoutingRows(db)
+	if err != nil {
+		return nil, "", err
+	}
+	if xrayConfig.RouterConfig, err = mergeMasterRouting(xrayConfig.RouterConfig, xrayConfig.OutboundConfigs, masterRouting); err != nil {
+		return nil, "", err
 	}
 
 	// Route opted-in local mtproto inbounds through the core's router. Each one
@@ -1593,17 +1612,16 @@ func injectTuicRelay(cfg *xray.Config, instances []tuic.Instance) error {
 			}
 			policyReady = true
 		}
-		slices.Sort(emails)
-		emails = slices.Compact(emails)
-		settings, err := tuic.SocksInboundSettings(emails, tuic.SocksPassword(), userLevel)
+		emails = distinctRelayEmails(inst.Id, emails)
+		settings, err := tuic.RelayInboundSettings(emails, userLevel)
 		if err != nil {
 			return fmt.Errorf("tuic relay: inbound %d: %w", inst.Id, err)
 		}
 		existingTags[inst.Tag] = struct{}{}
 		cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
 			Listen:        json_util.RawMessage(`"127.0.0.1"`),
-			Port:          tuic.SOCKSPortForInbound(inst.Id),
-			Protocol:      "socks",
+			Port:          tuic.RelayPortForInbound(inst.Id),
+			Protocol:      "trojan",
 			TuicRelay:     true,
 			TuicInboundID: inst.Id,
 			Settings:      json_util.RawMessage(settings),
@@ -1612,6 +1630,22 @@ func injectTuicRelay(cfg *xray.Config, instances []tuic.Instance) error {
 		})
 	}
 	return nil
+}
+
+// distinctRelayEmails keeps one of the emails that differ only in case: Xray's user index ignores
+// case, and a second one would stop the whole core from starting.
+func distinctRelayEmails(inboundID int, emails []string) []string {
+	slices.Sort(emails)
+	seen := make(map[string]struct{}, len(emails))
+	return slices.DeleteFunc(slices.Compact(emails), func(email string) bool {
+		key := strings.ToLower(email)
+		if _, taken := seen[key]; taken {
+			logger.Warningf("tuic: inbound %d: a client is excluded: its email differs from another one only in case", inboundID)
+			return true
+		}
+		seen[key] = struct{}{}
+		return false
+	})
 }
 
 // Relay authentication carries routing identity; native TUIC owns client accounting and source IPs.
@@ -1647,7 +1681,8 @@ func tuicRelayPolicyLevel(cfg *xray.Config) (uint32, error) {
 	for _, key := range []string{"statsUserUplink", "statsUserDownlink", "statsUserOnline"} {
 		relayPolicy[key] = json.RawMessage("false")
 	}
-	level := ^uint32(0)
+	// Xray reads a Trojan user's level as a byte.
+	level := uint32(math.MaxUint8)
 	for {
 		if _, exists := levels[level]; !exists {
 			break
@@ -2708,6 +2743,17 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		return repairTuicRelaysRecorded(process, xrayConfig)
 	}
 
+	// A database the panel downloads on first use is fetched outside this lock, and
+	// the candidate waits for it: without the file the core would only fail to load it.
+	if err := s.awaitGeofiles(xrayConfig); err != nil {
+		xrayState.setMismatchCause(err.Error())
+		if previous != nil && previous.IsRunning() {
+			event.NewPID = oldPID
+		}
+		event.Event, event.Reason = "config_rejected", "geofile_missing"
+		return refuse(err)
+	}
+
 	// Recheck node-local certificate files before either mutating the running
 	// handlers or replacing the core. They may have changed since admission.
 	for _, inbound := range xrayConfig.InboundConfigs {
@@ -3167,8 +3213,8 @@ func (s *XrayService) applyHotConfig(process *xray.Process, newCfg *xray.Config,
 		persistHotConfig(process)
 		return hotApplied, nil
 	}
-	// The core's RemoveUser drops the credential only, so a disabled or deleted
-	// client needs the restart this setting asks for.
+	// Before xray-core 26.12.22 (#7545) RemoveUser drops the credential only, so a
+	// disabled or deleted client needs the restart this setting asks for.
 	if s.restartToDropClients(diff) {
 		return hotClientsRemoved, nil
 	}
@@ -3634,6 +3680,13 @@ func liftXhttpSessionIDKeys(stream map[string]any) bool {
 	return changed
 }
 
+// upgradeLegacyOutbounds heals a template that skipped the seeder and the save path (a restored
+// backup, a direct DB edit): one outbound in a removed shape stops the whole core.
+func upgradeLegacyOutbounds(raw json_util.RawMessage) json_util.RawMessage {
+	upgraded, _ := outboundcompat.UpgradeList(raw, outboundcompat.Upgrade)
+	return upgraded
+}
+
 // healOutboundStreams applies every heal to each outbound's streamSettings, returning the
 // original bytes when none changed anything so the hot-reload diff sees no edit.
 func healOutboundStreams(raw json_util.RawMessage, heals ...func(stream map[string]any) bool) json_util.RawMessage {
@@ -3675,8 +3728,32 @@ func dropInboundsRefusedByXDrive(inbounds []xray.InboundConfig) []xray.InboundCo
 	})
 }
 
-// dropXDriveOutboundsRefusedByCore leaves out the XDRIVE outbounds that stop 26.10.17 at startup (#7182) and returns
-// their tags; a refused first outbound leaves a blackhole, so the default route does not move to the next.
+// sanitizeVlessInboundTestseeds strips invalid testseed entries from template
+// VLESS inbounds so legacy rows cannot panic Xray-core's XtlsPadding (#7693).
+func sanitizeVlessInboundTestseeds(inbounds []xray.InboundConfig) {
+	for i := range inbounds {
+		if !strings.EqualFold(inbounds[i].Protocol, string(model.VLESS)) {
+			continue
+		}
+		if sanitized, ok := xray.SanitizeVLESSInboundTestseed(inbounds[i].Settings); ok {
+			logger.Warningf("Inbound %q: dropping invalid VLESS testseed so Xray-core falls back to defaults", inbounds[i].Tag)
+			inbounds[i].Settings = json_util.RawMessage(sanitized)
+		}
+	}
+}
+
+// sanitizeVlessOutboundTestseeds drops invalid VLESS testseed values from
+// template or subscription outbounds, keeping original bytes when unchanged (#7693).
+func sanitizeVlessOutboundTestseeds(raw json_util.RawMessage) json_util.RawMessage {
+	sanitized, tags := xray.SanitizeVLESSOutboundsTestseed(raw)
+	for _, tag := range tags {
+		logger.Warningf("Outbound %q: dropping invalid VLESS testseed so Xray-core falls back to defaults", tag)
+	}
+	return json_util.RawMessage(sanitized)
+}
+
+// dropXDriveOutboundsRefusedByCore leaves out the XDRIVE outbounds stored without the VLESS encryption 26.10.17
+// requires (#7182) and returns their tags; a refused first outbound leaves a blackhole, keeping the default route.
 func dropXDriveOutboundsRefusedByCore(raw json_util.RawMessage) (json_util.RawMessage, []string) {
 	var outbounds []json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &outbounds) != nil {
@@ -3778,8 +3855,8 @@ func upgradeStreamLegacyUDPHop(stream map[string]any) bool {
 	return maskcompat.UpgradeLegacyUDPHop(stream["finalmask"])
 }
 
-func normalizeStreamUDPHop(stream map[string]any) bool {
-	return maskcompat.NormalizeUDPHop(stream["finalmask"])
+func normalizeStreamSocketMask(stream map[string]any) bool {
+	return maskcompat.NormalizeSocketMask(stream["finalmask"])
 }
 
 // forceUserspaceWireGuardTun moves every WireGuard outbound to the gVisor TUN (#6796) and

@@ -157,7 +157,7 @@ export default function WireproxyModal({
     onAddOutbound({
       tag: WIREPROXY_TAG,
       protocol: 'socks',
-      settings: { servers: [{ address: '127.0.0.1', port: status.socks5.port }] },
+      settings: { address: '127.0.0.1', port: status.socks5.port },
     });
     messageApi.success(t('pages.xray.wireproxy.outboundAdded'));
     onClose();

@@ -83,12 +83,10 @@ export default function XrayPage() {
     subscriptionOutboundTags,
     outboundsTraffic,
     outboundTestStates,
-    subscriptionTestStates,
     testingAll,
     fetchAll,
     resetOutboundsTraffic,
     testOutbound,
-    testSubscriptionOutbound,
     testAllOutbounds,
     saveAll,
     resetToDefault,
@@ -136,16 +134,6 @@ export default function XrayPage() {
     },
     [setTemplateSettings],
   );
-
-  async function onTestOutbound(idx: number, mode: string) {
-    const outbound = templateSettings?.outbounds?.[idx];
-    if (outbound) await testOutbound(idx, outbound, mode);
-  }
-
-  async function onTestSubscription(outbound: Record<string, unknown>, mode: string) {
-    const tag = typeof outbound?.tag === 'string' ? outbound.tag : '';
-    if (tag) await testSubscriptionOutbound(tag, outbound, mode);
-  }
 
   function onAddOutbound(outbound: Record<string, unknown>) {
     mutate((tt) => {
@@ -270,7 +258,6 @@ export default function XrayPage() {
             setTemplateSettings={setTemplateSettings}
             outboundsTraffic={outboundsTraffic}
             outboundTestStates={outboundTestStates}
-            subscriptionTestStates={subscriptionTestStates}
             testingAll={testingAll}
             inboundTags={inboundTags}
             subscriptionOutbounds={subscriptionOutbounds}
@@ -279,8 +266,7 @@ export default function XrayPage() {
             openvpnStatuses={xs.openvpnStatuses}
             isMobile={isMobile}
             onResetTraffic={resetOutboundsTraffic}
-            onTest={onTestOutbound}
-            onTestSubscription={onTestSubscription}
+            onTest={testOutbound}
             onTestAll={testAllOutbounds}
             onShowWarp={() => setWarpOpen(true)}
             onShowNord={() => setNordOpen(true)}
@@ -379,18 +365,18 @@ export default function XrayPage() {
                   }
                 />
               ) : (
-                <Row gutter={[isMobile ? 8 : 16, isMobile ? 0 : 12]}>
+                <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 12]}>
                   <Col span={24}>
                     <Card hoverable>
                       <Row className="header-row">
-                        <Col xs={24} sm={14} className="header-actions">
+                        <Col xs={24} sm={10} className="header-actions">
                           <Space>
                             <Button type="primary" disabled={saveDisabled} onClick={onSaveAll}>
                               {t('pages.xray.save')}
                             </Button>
                           </Space>
                         </Col>
-                        <Col xs={24} sm={10} className="header-info">
+                        <Col xs={24} sm={14} className="header-info">
                           <FloatButton.BackTop target={scrollTarget} visibilityHeight={200} />
                           <Alert type="warning" showIcon title={t('pages.settings.infoDesc')} />
                         </Col>

@@ -23,6 +23,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgnet"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/outboundcompat"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -212,6 +213,9 @@ func (s *OutboundService) TestOutbounds(outboundsJSON string, testURL string, al
 // items. A nil item marks unparseable input.
 func (s *OutboundService) testOutboundsParsed(items []map[string]any, testURL string, allOutboundsJSON string, mode string, speedDownloadURL string, speedUploadURL string, panelDNS json_util.RawMessage) []*TestOutboundResult {
 	results := make([]*TestOutboundResult, len(items))
+	for _, ob := range items {
+		outboundcompat.Upgrade(ob)
+	}
 
 	modeLabel := probeModeLabel(mode)
 	probeLabel := modeLabel
@@ -306,6 +310,7 @@ func (s *OutboundService) testOutboundsParsed(items []map[string]any, testURL st
 			failAll(fmt.Sprintf("Invalid allOutbounds JSON: %v", err))
 			return results
 		}
+		outboundcompat.UpgradeAll(allOutbounds, outboundcompat.Upgrade)
 	}
 
 	if testURL == "" {

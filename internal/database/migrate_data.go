@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -115,7 +115,7 @@ func (l *MaintenanceLease) migrateData(srcPath, dstDSN string, restoring bool) e
 		return errors.New("destination DSN is required")
 	}
 
-	if err := os.MkdirAll(path.Dir(srcPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(srcPath), 0o755); err != nil {
 		return err
 	}
 
@@ -158,10 +158,15 @@ func (l *MaintenanceLease) migrateData(srcPath, dstDSN string, restoring bool) e
 
 func copyMigrationData(src, dst *gorm.DB) error {
 	log.Println("Creating destination schema...")
-	for _, m := range migrationModels() {
-		if err := dst.AutoMigrate(m); err != nil {
-			return fmt.Errorf("AutoMigrate %T: %w", m, err)
+	if err := WithInboundSnapshotRevisionTriggerSuspended(dst, func(tx *gorm.DB) error {
+		for _, m := range migrationModels() {
+			if err := tx.AutoMigrate(m); err != nil {
+				return fmt.Errorf("AutoMigrate %T: %w", m, err)
+			}
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	totalRows := 0
@@ -239,7 +244,7 @@ func ExportPostgresToSQLite(srcDSN, dstPath string) error {
 	if srcDSN == "" {
 		return errors.New("source DSN is required")
 	}
-	if err := os.MkdirAll(path.Dir(dstPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
 	// Start from an empty file so AutoMigrate creates the canonical schema.
@@ -461,7 +466,11 @@ func PrepareSQLiteForMigration(dbPath string) error {
 	defer sqlDB.Close()
 
 	for _, table := range []string{"users", "settings", "inbounds"} {
-		if !sqliteTableExists(sqlDB, table) {
+		exists, err := sqliteTableExists(context.Background(), sqlDB, table)
+		if err != nil {
+			return fmt.Errorf("check required table %q: %w", table, err)
+		}
+		if !exists {
 			return fmt.Errorf("not a 3x-ui panel database: required table %q is missing", table)
 		}
 	}

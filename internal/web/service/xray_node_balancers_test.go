@@ -15,8 +15,8 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
-// vlessOutbound is an outbound the core accepts, as the JSON subscription writes one for a client.
-func vlessOutbound(address string, port int) map[string]any {
+// nodeVlessOutbound is an outbound the core accepts, as the JSON subscription writes one for a client.
+func nodeVlessOutbound(address string, port int) map[string]any {
 	return map[string]any{
 		"tag":      "proxy",
 		"protocol": "vless",
@@ -45,7 +45,7 @@ func useNodeOutbounds(t *testing.T, byClient map[string][]NodeOutbound) {
 }
 
 func nodeOut(node, client, inbound int, address string, port int) NodeOutbound {
-	return NodeOutbound{NodeID: node, ClientID: client, InboundID: inbound, Outbound: vlessOutbound(address, port)}
+	return NodeOutbound{NodeID: node, ClientID: client, InboundID: inbound, Outbound: nodeVlessOutbound(address, port)}
 }
 
 // editTemplate changes the stored template through a function.

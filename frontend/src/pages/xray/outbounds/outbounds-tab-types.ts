@@ -2,6 +2,7 @@ import type { OpenVPNStatus } from '@/schemas/xray';
 
 export interface OutboundRow {
   key: number;
+  testKey: string;
   tag?: string;
   nodeTags?: string[];
   protocol?: string;

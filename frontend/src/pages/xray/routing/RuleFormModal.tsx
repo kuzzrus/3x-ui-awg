@@ -30,9 +30,9 @@ export interface RoutingRule {
   domain?: string | string[] | null;
   domains?: string | string[] | null;
   ip?: string | string[] | null;
-  port?: string;
-  sourcePort?: string;
-  vlessRoute?: string;
+  port?: string | number;
+  sourcePort?: string | number;
+  vlessRoute?: string | number;
   network?: string;
   sourceIP?: string | string[] | null;
   source?: string | string[] | null;

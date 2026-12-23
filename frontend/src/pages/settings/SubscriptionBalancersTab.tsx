@@ -23,7 +23,7 @@ import {
 } from '@ant-design/icons';
 
 import { useSubBalancersQuery } from '@/api/queries/useSubBalancersQuery';
-import { useSubBalancerMutations } from '@/api/queries/useSubBalancerMutations';
+import { togglePayload, useSubBalancerMutations } from '@/api/queries/useSubBalancerMutations';
 import { useInboundOptions } from '@/api/queries/useInboundOptions';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
 import { formatInboundLabel } from '@/lib/inbounds/label';
@@ -32,8 +32,8 @@ import { onNumber } from '@/utils/onNumber';
 import { SettingListItem } from '@/components/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import type { SubBalancer, SubBalancerFormValues, SubBalancerProblem } from '@/schemas/subBalancer';
-import { PingConfigSchema, type PingConfigObject } from '@/schemas/observatory';
-import { DEFAULT_BURST_OBSERVATORY } from '@/pages/xray/balancers/balancer-helpers';
+import type { PingConfigObject } from '@/schemas/observatory';
+import { DEFAULT_PING_CONFIG, parsePingConfig } from './subBalancerObservatory';
 import SubBalancerFormModal from './SubBalancerFormModal';
 import { catTabLabel } from './catTabLabel';
 import './SubscriptionFormatsTab.css';
@@ -44,18 +44,6 @@ const STRATEGY_COLORS: Record<string, string> = {
   random: 'orange',
   roundRobin: 'purple',
 };
-
-// Single source for the burst-observatory ping defaults: the Zod schema and
-// DEFAULT_BURST_OBSERVATORY are kept in sync, so the tab just parses through it.
-const DEFAULT_PING_CONFIG = PingConfigSchema.parse({ ...DEFAULT_BURST_OBSERVATORY.pingConfig });
-
-function parsePingConfig(raw: string): PingConfigObject {
-  try {
-    return PingConfigSchema.parse(raw ? JSON.parse(raw) : {});
-  } catch {
-    return DEFAULT_PING_CONFIG;
-  }
-}
 
 function ProblemTooltip({
   problems,
@@ -117,15 +105,7 @@ export default function SubscriptionBalancersTab({
   }
 
   async function toggleEnabled(balancer: SubBalancer) {
-    await update(balancer.id, {
-      remark: balancer.remark,
-      strategy: balancer.strategy,
-      inboundIds: balancer.inboundIds,
-      nodeIds: balancer.nodeIds,
-      memberWeights: balancer.memberWeights ?? undefined,
-      sortOrder: balancer.sortOrder,
-      enabled: !balancer.enabled,
-    });
+    await update(balancer.id, togglePayload(balancer));
   }
 
   const observatoryEnabled = allSetting.subJsonObservatory !== '';
@@ -419,6 +399,7 @@ export default function SubscriptionBalancersTab({
       <SubBalancerFormModal
         open={modalOpen}
         balancer={editing}
+        panelObservatory={observatoryObj}
         onClose={() => setModalOpen(false)}
         onConfirm={onConfirm}
       />

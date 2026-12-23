@@ -262,7 +262,13 @@ func (a *XraySettingController) updateSetting(c *gin.Context) {
 	}
 	// Only reconcile a running core; a manually stopped xray stays stopped.
 	if a.XrayService.IsXrayRunning() {
-		if err := a.XrayService.RestartXray(false); err != nil {
+		err := a.XrayService.RestartXray(false)
+		// The save did not fail: the core takes the config once its database is on disk.
+		if errors.Is(err, service.ErrGeofileDownloading) {
+			jsonMsg(c, I18nWeb(c, "pages.settings.toasts.geofileDownloading"), nil)
+			return
+		}
+		if err != nil {
 			jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 			return
 		}
@@ -1163,7 +1169,7 @@ func (a *XraySettingController) acceptMasterRouting(c *gin.Context) {
 		pureJsonMsg(c, http.StatusOK, false, "invalid routing request: "+err.Error())
 		return
 	}
-	hash, err := a.MasterRoutingService.Accept(req.MasterGuid, req.Rules)
+	hash, err := a.MasterRoutingService.AcceptContext(c.Request.Context(), req.MasterGuid, req.Rules)
 	if err != nil {
 		logger.Warningf("routing rules from master %q refused: %v", req.MasterGuid, err)
 		pureJsonMsg(c, http.StatusOK, false, err.Error())

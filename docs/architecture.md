@@ -31,8 +31,9 @@ inbounds exist — a dedicated child proxy binary:
 
 In contrast, **AmneziaWG** (`internal/amneziawgnet/`) and **TUIC v5** (`internal/tuic/`) run as
 **in-process native Go servers** without external child processes, bridging client traffic into
-Xray-core via loopback SOCKS5 relays. With an AmneziaWG inbound's `routeBetweenClients` switch the
-device also carries packets between its own peers at the tun layer; Xray never sees them, so
+Xray-core via loopback relays: SOCKS5 for AmneziaWG, Trojan for TUIC, whose clients Xray can add
+and remove without closing the others' connections. With an AmneziaWG inbound's `routeBetweenClients`
+switch the device also carries packets between its own peers at the tun layer; Xray never sees them, so
 `amneziawg_job` charges that traffic to the clients.
 
 Servers and processes, all launched from `main.go`:
@@ -211,6 +212,7 @@ node heartbeat every 5s, periodic traffic resets (hourly/daily/weekly/monthly). 
 │   │   │   ├── xray.go                 # ⭐ XrayService: config gen + restart/hot-apply (~1.2k lines)
 │   │   │   ├── xray_setting.go         # Raw Xray config persistence
 │   │   │   ├── geodata.go              # Geo database browsing + routing-token validation
+│   │   │   ├── xray_geofile_fetch.go   # Regional geo databases downloaded on first use; config held back meanwhile
 │   │   │   ├── xray_metrics.go         # Xray observability metrics
 │   │   │   ├── metric_history.go       # Historical system/xray metrics
 │   │   │   ├── reality_scan.go         # REALITY target scanner
@@ -380,7 +382,8 @@ answers (`nodes.routing_hash`) equals the wanted one, retries a refusal every mi
 in-sync node every five minutes, and pushes an empty list to a deselected node that still holds
 rules. The node (`service/master_routing.go`) accepts a list only when every target tag resolves
 locally and its own core accepts the rules, stores it per master GUID in `master_routings`, and
-`buildXrayConfig` merges it right after the stats rule and before the template's own rules.
+`buildXrayConfig` merges it right after the stats rule and before the template's own rules,
+leaving out any rule whose outbound or balancer no longer exists on the node.
 
 **Node identity & attribution (the hard part).** Inbounds carry a `NodeID` _and_ an
 `OriginNodeGuid`. Because inbounds can be pushed across hops, the panel attributes traffic and
@@ -603,6 +606,7 @@ for AutoMigrate in `internal/database/db.go`.
 | **Fallbacks** (shared 443, SNI routing)                                           | `service/fallback.go`, `controller/inbound.go`                               | model `InboundFallback`                                                                             |
 | **Geo category browser** empty / won't open                                       | `xray/geodata/` (`Store`, `reader.go`), `service/geodata.go`                 | `controller/xray_setting.go` (`/panel/api/xray/geodata/*`), asset dir = `config.GetBinFolderPath()` |
 | **`geosite:`/`geoip:` token** reported unknown in a routing rule                  | `xray/geodata/token.go`, `service/geodata.go` (`Validate`)                   | `frontend/src/lib/xray/geoTokens.ts`, `frontend/src/components/geodata/`                            |
+| A **regional geo database** never arrives, or the config waits for it             | `service/xray_geofile_fetch.go` (`awaitGeofiles`, `missingGeofiles`)         | `service/server.go` (`installGeofiles`), `service/master_routing.go` (`Accept`)                     |
 | **Telegram bot** commands                                                         | `service/tgbot/`                                                             | `job/stats_notify_job.go`                                                                           |
 | **Discord bot** commands & reports                                                | `service/discord/`                                                           | `job/discord_notify_job.go`                                                                         |
 | **Email notifications**                                                           | `service/email/`                                                             | `internal/eventbus/` (consumers)                                                                    |
@@ -652,7 +656,7 @@ Node polling records move state before fetching the snapshot and checks it again
 
 The participant transport negotiates panel identity over verified HTTPS and binds requests to an enrolled node token or verified client certificate. An administrator uses the Inbounds move dialog to preview the change, reserve it and start the worker. Compatible nodes can be explicitly enrolled using the configured node-admin credential. Reservation and step status bind the GUID, generations, epoch, resource and digest. Recovery status lets the enrolled credential inspect its high-water mark and latest receipt without authorizing a runtime mutation.
 
-The participant compares its stored inbound configuration and current client memberships with the coordinator's preview digest. It repeats that comparison before source quiescence and cleanup. The coordinator stages and validates the disabled destination before quiescing the source. It preserves previously recorded usage on the master and leaves both Xray processes running. An established TCP connection can continue after listener removal. Usage during the cutover may be skipped. After cleanup, the operator can review the new assignment, adjust destination settings and enable the inbound manually. Inbounds backed by MTProto, TUIC or AmneziaWG and inbounds with managed fallback relationships fail preflight.
+The participant compares its stored inbound configuration and current client memberships with the coordinator's preview digest. It repeats that comparison before source quiescence and cleanup. The coordinator stages and validates the disabled destination before quiescing the source. It preserves previously recorded usage on the master and leaves both Xray processes running. Removing the source listener closes its connections from Xray-core 26.12.22 on; under an older core an established TCP connection can continue. Usage during the cutover may be skipped. After cleanup, the operator can review the new assignment, adjust destination settings and enable the inbound manually. Inbounds backed by MTProto, TUIC or AmneziaWG and inbounds with managed fallback relationships fail preflight.
 
 A lost reply can be reconciled from the same authenticated participant's durable step receipt. Explicit recovery can retry the exact bound request when the peer has no receipt or verify and finish a pending runtime intent. Changed process or database generations pause in-flight moves. Explicit Recover or Safe Abort can rebind the exact operation after authenticated coordinator and participant receipts, high-water marks, and current inbound state agree. Missing acknowledged receipts and conflicting ownership leave reservations in place. Before resuming with a staged destination, compare its transferable configuration and complete client membership with the digest recorded in the preview. Idle enrollment can be refreshed by an administrator with the same credential. The panel's restore endpoints require backups to preserve completed move history and wait for active moves to be resolved. SQLite checks the uploaded image before replacement. PostgreSQL archive restores validate history inside the restore transaction. Replacing a database outside these restore endpoints requires operator reconciliation with the other panel.
 

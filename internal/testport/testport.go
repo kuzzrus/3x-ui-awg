@@ -1,4 +1,5 @@
-// Package testport reserves loopback ports for tests whose fixture binds them later.
+// Package testport reserves ports for tests whose fixture binds them later. A port is
+// probed on every address, since an inbound without a listen address binds them all.
 package testport
 
 import (
@@ -7,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -25,13 +27,13 @@ var (
 	listenConfig net.ListenConfig
 )
 
-// TCP returns a loopback TCP port that stays the caller's until its test ends.
+// TCP returns a TCP port that stays the caller's until its test ends.
 func TCP(tb testing.TB) int {
 	tb.Helper()
 	return reserve(tb, probeTCP)
 }
 
-// UDP returns a loopback UDP port that stays the caller's until its test ends.
+// UDP returns a UDP port that stays the caller's until its test ends.
 func UDP(tb testing.TB) int {
 	tb.Helper()
 	return reserve(tb, probeUDP)
@@ -50,7 +52,7 @@ func reserve(tb testing.TB, probe func() (int, error)) int {
 	for range 64 {
 		port, err := probe()
 		if err != nil {
-			tb.Fatalf("reserve a loopback port: %v", err)
+			tb.Fatalf("reserve a port: %v", err)
 		}
 		mu.Lock()
 		_, taken := held[port]
@@ -69,83 +71,81 @@ func reserve(tb testing.TB, probe func() (int, error)) int {
 		})
 		return port
 	}
-	tb.Fatalf("no loopback port left that this test process does not already hold")
+	tb.Fatalf("no port left that this test process does not already hold")
 	return 0
 }
 
-// quietPort picks a port below the kernel's range that is free now for the protocols asked for, or reports that
-// quietTries picks all found a port in use.
-func quietPort(tcp, udp bool) (int, bool) {
+func probeTCP() (int, error) { return probeQuietly("tcp", "tcp") }
+
+func probeUDP() (int, error) { return probeQuietly("udp", "udp") }
+
+// A port free for TCP can be taken, or excluded on Windows, for UDP.
+func probeTCPAndUDP() (int, error) { return probeQuietly("tcp", "tcp", "udp") }
+
+// probeQuietly draws below the kernel's range first, and from the kernel once quietTries picks were all in use.
+func probeQuietly(kernel string, networks ...string) (int, error) {
 	for range quietTries {
-		port := lowestPort + rand.IntN(highestPort-lowestPort+1)
-		if bindable(port, tcp, udp) {
-			return port, true
+		if port := lowestPort + rand.IntN(highestPort-lowestPort+1); bindsOnEveryAddress(port, networks) {
+			return port, nil
 		}
 	}
-	return 0, false
+	return probe(kernelPort(kernel), networks...)
 }
 
-// bindable reports whether port can be bound on the loopback address for each protocol asked for.
-func bindable(port int, tcp, udp bool) bool {
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	if tcp {
-		listener, err := listenConfig.Listen(context.Background(), "tcp", addr)
+// BSD offers ports in order, so a run of numbers held on loopback costs one draw each:
+// the cap has to outlast such a run, not one stray collision.
+const probeDraws = 1024
+
+// probe keeps the first drawn port that binds on the wildcard address and on loopback:
+// Linux refuses a wildcard bind over any held address, BSD only over a held wildcard one.
+func probe(draw func() (int, error), networks ...string) (int, error) {
+	for range probeDraws {
+		port, err := draw()
 		if err != nil {
-			return false
+			return 0, err
 		}
-		defer listener.Close()
+		if bindsOnEveryAddress(port, networks) {
+			return port, nil
+		}
 	}
-	if udp {
-		conn, err := listenConfig.ListenPacket(context.Background(), "udp", addr)
+	return 0, errors.New("no port free on every address for " + strings.Join(networks, " and "))
+}
+
+func kernelPort(network string) func() (int, error) {
+	return func() (int, error) {
+		port, release, err := bind(network, ":0")
 		if err != nil {
-			return false
+			return 0, err
 		}
-		defer conn.Close()
+		release()
+		return port, nil
+	}
+}
+
+func bindsOnEveryAddress(port int, networks []string) bool {
+	for _, network := range networks {
+		for _, host := range []string{"", "127.0.0.1"} {
+			_, release, err := bind(network, net.JoinHostPort(host, strconv.Itoa(port)))
+			if err != nil {
+				return false
+			}
+			release()
+		}
 	}
 	return true
 }
 
-func probeTCP() (int, error) {
-	if port, ok := quietPort(true, false); ok {
-		return port, nil
-	}
-	listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port, nil
-}
-
-func probeUDP() (int, error) {
-	if port, ok := quietPort(false, true); ok {
-		return port, nil
-	}
-	conn, err := listenConfig.ListenPacket(context.Background(), "udp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close()
-	return conn.LocalAddr().(*net.UDPAddr).Port, nil
-}
-
-// A port free for TCP can be taken, or excluded on Windows, for UDP.
-func probeTCPAndUDP() (int, error) {
-	if port, ok := quietPort(true, true); ok {
-		return port, nil
-	}
-	for range 20 {
-		listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
+func bind(network, address string) (port int, release func(), err error) {
+	if network == "udp" {
+		conn, err := listenConfig.ListenPacket(context.Background(), network, address)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
-		port := listener.Addr().(*net.TCPAddr).Port
-		conn, err := listenConfig.ListenPacket(context.Background(), "udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		_ = listener.Close()
-		if err == nil {
-			_ = conn.Close()
-			return port, nil
-		}
+		return conn.LocalAddr().(*net.UDPAddr).Port, func() { _ = conn.Close() }, nil
 	}
-	return 0, errors.New("no loopback port free for both TCP and UDP")
+	listener, err := listenConfig.Listen(context.Background(), network, address)
+	if err != nil {
+		return 0, nil, err
+	}
+	return listener.Addr().(*net.TCPAddr).Port, func() { _ = listener.Close() }, nil
 }

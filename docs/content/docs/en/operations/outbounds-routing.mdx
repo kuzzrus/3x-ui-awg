@@ -38,11 +38,18 @@ inbound's transport and security. Two outbounds are almost always present:
 ```
 
 A **proxy** outbound (VLESS, VMess, Trojan, Shadowsocks) forwards to another
-server — handy for chaining or sending select traffic abroad. Mind the wire
-shapes 3x-ui uses: **VLESS is the flat form** (`address`/`port`/`id`/`flow`/
-`encryption`), **VMess uses `settings.vnext[]`**, and **Trojan/Shadowsocks use
-`settings.servers[]`**. The `streamSettings` must mirror the destination's
-[transport and security](/docs/config/transports).
+server — handy for chaining or sending select traffic abroad. The server goes
+**flat into `settings`**: `address` and `port` beside the credentials (`id`,
+`password`, `method`, or `user`/`pass`). Xray-core 26.12.22 refuses the older
+nested `settings.vnext[]` and `settings.servers[]` lists; the panel rewrites them
+when it upgrades and when you save. The `streamSettings` must mirror the
+destination's [transport and security](/docs/config/transports).
+
+**Multiplex** carries several connections inside one tunnel connection. It is
+available for VLESS and VMess only and lives in `settings.multiplex`
+(`maxInnerConns` for TCP, `xudpMaxInnerConns` for UDP). Xray-core 26.12.22 ignores
+the older outbound-level `mux`; the panel moves it into `settings.multiplex`, which
+cores before 26.12.22 do not read.
 
 Assemble any outbound below and paste the JSON into **Xray Settings → Outbounds**:
 
@@ -355,6 +362,17 @@ those generated for wildcards and exceptions. The first import must succeed
 before the panel saves the settings. Daily refreshes keep the last successful
 copy and counts on failure. After a restore, missing files are downloaded in
 the background at startup. Those lists take effect once their downloads succeed.
+
+### Regional geo databases
+
+`geoip.dat`, `geosite.dat` and the Russian databases the routing presets use (`geosite_runet.dat`,
+`geoip_runet.dat`, `geosite_roscom.dat`, `geoip_rosip.dat`) ship with the panel. The Iran databases
+(`geoip_IR.dat`, `geosite_IR.dat`) do not. The panel downloads a database it knows but does not have the
+first time a config names it, for example a rule with `ext:geoip_IR.dat:ir`, and checks it against the
+checksum its source publishes. Until the file is on disk Xray keeps running its previous config and the
+status page says that the download is in progress; a failed download is retried.
+
+The server has to reach GitHub at that moment.
 
 ### Lua scripts
 

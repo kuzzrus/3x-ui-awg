@@ -191,13 +191,7 @@ export function useSecurityActions({
   };
 
   const randomizeShortIds = () => {
-    setValue(
-      'streamSettings.realitySettings.shortIds',
-      RandomUtil.randomShortIds()
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
+    setValue('streamSettings.realitySettings.shortIds', RandomUtil.randomShortIds());
   };
 
   const randomizeSpiderX = () => {
@@ -384,10 +378,7 @@ export function useSecurityActions({
       const reality = RealityStreamSettingsSchema.parse({}) as Record<string, unknown>;
       reality.target = nodeDecoy?.target ?? '';
       reality.serverNames = nodeDecoy ? [nodeDecoy.serverName] : [];
-      reality.shortIds = RandomUtil.randomShortIds()
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      reality.shortIds = RandomUtil.randomShortIds();
       cleaned.realitySettings = reality;
     }
     setValue('streamSettings', cleaned);
