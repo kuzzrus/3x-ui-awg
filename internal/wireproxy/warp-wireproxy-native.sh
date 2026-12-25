@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.7"
+VERSION="1.2.8"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -847,6 +847,7 @@ wait_for_socks_port() {
   return 1
 }
 restart_wireproxy() {
+  if switched_off_during_check; then log "wireproxy.service выключили во время проверки: проверка прекращена."; exit 0; fi
   ensure_service_exists || { err "wireproxy.service отсутствует, а $PROXY_CONF или бинарник wireproxy не найден."; return 1; }
   systemctl restart wireproxy || { err "Не удалось перезапустить wireproxy.service."; return 1; }
   wait_for_socks_port || {
@@ -873,6 +874,8 @@ service_switched_off() {
   esac
   return 1
 }
+# Службу могли выключить уже после начала проверки: тогда проверка её не запускает.
+switched_off_during_check() { [[ "$CHECK_ONLY" == "1" ]] && service_switched_off; }
 ensure_wireproxy_ready_for_check() {
   if systemctl is-active --quiet wireproxy && socks_port_listening; then
     log "wireproxy уже активен, перезапуск для проверки не требуется."
@@ -901,6 +904,7 @@ restore_scan_original() {
   [[ "$(get_current_endpoint || true)" != "$SCAN_ORIGINAL_ENDPOINT" ]] || return 0
   warn "Возвращаю исходный endpoint: $SCAN_ORIGINAL_ENDPOINT"
   set_endpoint "$SCAN_ORIGINAL_ENDPOINT" || return 1
+  if switched_off_during_check; then return 0; fi
   systemctl restart wireproxy >/dev/null 2>&1 || return 1
   wait_for_socks_port || return 1
 }
@@ -1111,6 +1115,7 @@ apply_best_line() {
   BEST_SCANNER="$(printf '%s' "$best_line" | awk -F'\t' '{print $11}')"
   # Победитель был проверен только на теневом инстансе — боевой сервис ещё
   # ни разу не переключался на него, поэтому restart здесь всегда нужен.
+  if switched_off_during_check; then log "wireproxy.service выключили во время проверки: endpoint не меняю."; exit 0; fi
   set_endpoint "$BEST_ENDPOINT" || return 1
   restart_wireproxy || return 1
   remember_good_endpoint "$BEST_ENDPOINT" "$BEST_TIME" "$BEST_COLO" "$BEST_LOC" "$BEST_LOSS" "$BEST_STABLE" "$BEST_SCANNER"
@@ -1324,6 +1329,7 @@ run_check_and_repair() {
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
     exit 0
   fi
+  if switched_off_during_check; then log "wireproxy.service выключили во время проверки: перескан не нужен."; exit 0; fi
   warn "WARP не отвечает или нет warp=on. Запускаю быстрый перескан endpoint'ов..."
   # Транзакция установки здесь не нужна: scan меняет только Endpoint, а его откатывает
   # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
