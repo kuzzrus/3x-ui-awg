@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -78,13 +80,22 @@ func TestSecondFallbackReachesThePanelsCoreAndAnAgents(t *testing.T) {
 			if got := balancerNamed(t, cfg, step); !reflect.DeepEqual(got, want) {
 				t.Fatalf("the second step is %v, want %v", got, want)
 			}
+			port := map[string]int{"panel": 62850, "agent": 62950}[name]
 			link := outboundNamed(t, cfg, step)
-			wantLink := map[string]any{"tag": step, "protocol": "socks", "settings": map[string]any{"address": "127.0.0.1", "port": float64(62850)}}
-			if !reflect.DeepEqual(link, wantLink) {
+			settings, _ := link["settings"].(map[string]any)
+			id, _ := settings["id"].(string)
+			wantLink := map[string]any{"tag": step, "protocol": "vless", "settings": map[string]any{
+				"address": "127.0.0.1", "port": float64(port), "id": id, "encryption": "none",
+			}}
+			if uuid.Validate(id) != nil || !reflect.DeepEqual(link, wantLink) {
 				t.Fatalf("the hop's outbound is %v, want %v", link, wantLink)
 			}
-			if in := inboundNamed(cfg, step); in == nil || in.Port != 62850 || in.Protocol != "socks" || string(in.Listen) != `"127.0.0.1"` {
+			in := inboundNamed(cfg, step)
+			if in == nil || in.Port != port || in.Protocol != "vless" || string(in.Listen) != `"127.0.0.1"` {
 				t.Fatalf("the hop's inbound is %+v", in)
+			}
+			if want := `{"clients":[{"id":"` + id + `"}],"decryption":"none"}`; string(in.Settings) != want {
+				t.Fatalf("the hop's inbound takes %s, want %s", in.Settings, want)
 			}
 			rules, _ := routingOf(t, cfg)["rules"].([]any)
 			wantRule := map[string]any{"type": "field", "inboundTag": []any{step}, "balancerTag": step}
@@ -126,6 +137,9 @@ func TestSecondFallbackTakesTheFirstOnesPlaceOnACoreWithoutIt(t *testing.T) {
 			}
 			if got := balancerNamed(t, cfg, "ee-lv")["fallbackTag"]; got != "wireproxy" {
 				t.Fatalf("the balancer falls back to %v, want the second fallback", got)
+			}
+			if got := balancerFallbackTags(cfg)["ee-lv"]; got != "wireproxy" {
+				t.Fatalf("the page is told the balancer falls back to %q", got)
 			}
 			if in := inboundNamed(cfg, "_bl_2_ee-lv"); in != nil {
 				t.Fatalf("a hop was built for a step the core does not have: %+v", in)
@@ -169,6 +183,51 @@ func TestLoopbackHopKeepsClearOfTheRestOfTheConfig(t *testing.T) {
 	}
 	if got := outboundNamed(t, cfg, "mine")["protocol"]; got != "loopback" || inboundNamed(cfg, "mine") != nil {
 		t.Fatalf("the operator's loopback became %v", got)
+	}
+}
+
+// A hop takes the place of the client's address with its own, so an exit that uses that address keeps the loopback.
+func TestAnExitThatUsesTheClientsAddressKeepsTheLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		exit    map[string]any
+		bridged bool
+	}{
+		{"sends from the address the client reached", map[string]any{"sendThrough": "origin"}, false},
+		{"sends from the client's address", map[string]any{"sendThrough": "srcip"}, false},
+		{"tells it in a PROXY header", map[string]any{"settings": map[string]any{"proxyProtocol": 2}}, false},
+		{"tells it through a mask", map[string]any{"streamSettings": map[string]any{
+			"finalmask": map[string]any{"tcp": []any{map[string]any{"type": "proxy-protocol"}}},
+		}}, false},
+		{"tells it in a header", map[string]any{"protocol": "http", "settings": map[string]any{
+			"address": "192.0.2.1", "port": 8080, "headers": map[string]any{"X-Real-IP": "{{.Source}}"},
+		}}, false},
+		{"sends from an address of its own", map[string]any{"sendThrough": "127.0.0.2"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupSettingTestDB(t)
+			node := seedAgentRow(t, "agent")
+			t.Cleanup(func() { setAgentConfigProblem(node, "") })
+			addTemplateOutbounds(t, hop("ee_up", tc.exit),
+				map[string]any{"tag": "_bl_ee-wp", "protocol": "loopback", "settings": map[string]any{"inboundTag": "_bl_ee-wp"}})
+			useBalancers(t, []any{map[string]any{"tag": "ee-wp", "selector": []any{"ee_up"}}},
+				map[string]any{"type": "field", "inboundTag": []any{"_bl_ee-wp"}, "balancerTag": "ee-wp"})
+
+			want := map[bool]string{true: "vless", false: "loopback"}[tc.bridged]
+			for name, build := range bothCores(node) {
+				cfg, err := build()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := outboundNamed(t, cfg, "_bl_ee-wp")["protocol"]
+				if got != want || (inboundNamed(cfg, "_bl_ee-wp") != nil) != tc.bridged {
+					t.Fatalf("%s: the step is a %v, want a %s", name, got, want)
+				}
+			}
+			if told := strings.Contains(agentConfigProblem(node), `outbound "ee_up" uses the client's address`); told == tc.bridged {
+				t.Fatalf("the node's row says %q", agentConfigProblem(node))
+			}
+		})
 	}
 }
 

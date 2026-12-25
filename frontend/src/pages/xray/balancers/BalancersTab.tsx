@@ -56,6 +56,7 @@ interface BalancerLiveStatus {
   running: boolean;
   override: string;
   selected: string[];
+  fallback?: string;
 }
 
 interface BalancersTabProps {
@@ -450,9 +451,12 @@ export default function BalancersTab({
           isBalancerLoopbackTag(tag) ? resolveLoopbackFallback(templateSettings!, tag) : tag;
         // While the selector is dead, the step between the two fallbacks says which of them carries the traffic.
         const step = record.fallbackTag2 ? liveStatus[secondStepTagFor(record.tag)] : undefined;
+        // With no step running, this core falls back to what its own config names, which may be the second one.
         const fallbackNow = step?.running
           ? step.selected?.[0] || record.fallbackTag2
-          : record.displayFallbackTag;
+          : record.fallbackTag2 && live.fallback
+            ? resolve(live.fallback)
+            : record.displayFallbackTag;
         const picked = live.override
           ? resolve(live.override)
           : live.selected?.[0]

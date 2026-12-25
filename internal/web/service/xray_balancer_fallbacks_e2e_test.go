@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,6 +165,88 @@ func TestBalancerFallbacksOnARealCore(t *testing.T) {
 				t.Fatalf("UDP through %q: %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// TestBalancerHopKeepsPrivateAddressesShut: behind both steps, the client of a VLESS inbound still cannot reach the
+// server's own addresses through a freedom exit that says nothing about them.
+func TestBalancerHopKeepsPrivateAddressesShut(t *testing.T) {
+	bin := os.Getenv("XRAY_E2E_BINARY")
+	if bin == "" {
+		t.Skip("set XRAY_E2E_BINARY to an xray built from go.mod's xray-core (go build github.com/xtls/xray-core/main)")
+	}
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	t.Cleanup(probe.Close)
+	open := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("open")) }))
+	t.Cleanup(open.Close)
+	var reached atomic.Int32
+	private := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	t.Cleanup(private.Close)
+
+	setupSettingTestDB(t)
+	apiPort, frontPort, vlessPort, closed := testport.TCP(t), testport.TCP(t), testport.TCP(t), testport.TCP(t)
+	vless := func(tag string, port int) map[string]any {
+		return map[string]any{"tag": tag, "protocol": "vless", "settings": map[string]any{
+			"address": "127.0.0.1", "port": port, "id": fallbackExitID, "encryption": "none",
+		}}
+	}
+	editTemplate(t, func(template map[string]any) {
+		delete(template, "metrics")
+		template["inbounds"] = []any{
+			map[string]any{
+				"tag": "api", "listen": "127.0.0.1", "port": apiPort, "protocol": "tunnel",
+				"settings": map[string]any{"rewriteAddress": "127.0.0.1"},
+			},
+			map[string]any{"tag": "front", "listen": "127.0.0.1", "port": frontPort, "protocol": "socks", "settings": map[string]any{}},
+			map[string]any{
+				"tag": "clients", "listen": "127.0.0.1", "port": vlessPort, "protocol": "vless",
+				"settings": map[string]any{"decryption": "none", "clients": []any{map[string]any{"id": fallbackExitID}}},
+			},
+		}
+		// The one private address the exit is told to allow shows that the chain reaches it at all.
+		template["outbounds"] = []any{
+			map[string]any{"tag": "direct", "protocol": "freedom"},
+			vless("to-clients", vlessPort), vless("lv_up", closed), vless("ee_up", closed),
+			map[string]any{"tag": "plain", "protocol": "freedom", "settings": map[string]any{
+				"finalRules": []any{map[string]any{"action": "allow", "port": open.Listener.Addr().(*net.TCPAddr).Port}},
+			}},
+		}
+		template["routing"] = map[string]any{
+			"domainStrategy": "AsIs",
+			"rules": []any{
+				map[string]any{"type": "field", "inboundTag": []any{"api"}, "outboundTag": "api"},
+				map[string]any{"type": "field", "inboundTag": []any{"front"}, "outboundTag": "to-clients"},
+				map[string]any{"type": "field", "inboundTag": []any{"clients"}, "balancerTag": "ee-lv"},
+			},
+			"balancers": []any{map[string]any{
+				"tag": "ee-lv", "selector": []any{"lv_up"}, "strategy": map[string]any{"type": "leastPing"},
+				"fallbackTag": "ee_up", "fallbackTag2": "plain",
+			}},
+		}
+		template["observatory"] = map[string]any{
+			"subjectSelector": []any{"lv_up"}, "probeURL": probe.URL, "probeInterval": "200ms", "enableConcurrency": true,
+		}
+	})
+	cfg, err := (&XrayService{}).GetXrayConfig()
+	if err != nil {
+		t.Fatalf("GetXrayConfig: %v", err)
+	}
+	startFallbackCore(t, bin, cfg, apiPort)
+
+	proxy := &url.URL{Scheme: "socks5", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(frontPort))}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err = download(client, open.URL); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the chain never reached the exit: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if _, err := download(client, private.URL); err == nil || reached.Load() != 0 {
+		t.Fatalf("a client reached a private address behind the chain: %v, %d requests", err, reached.Load())
 	}
 }
 

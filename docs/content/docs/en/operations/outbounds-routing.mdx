@@ -416,9 +416,16 @@ selector, `ee` as Fallback 1 and `warp` as Fallback 2. A balancer with a fallbac
 needs a health monitor whatever its strategy, and the panel adds it.
 
 To get to Fallback 2 the panel builds a second balancer that selects Fallback 1 by
-the start of its tag, so no other outbound tag should start with it. A step from
-one balancer to another is a SOCKS hop on `127.0.0.1` (ports from 62850 up), which
-keeps a user's traffic from being counted twice.
+the start of its tag, so no other outbound tag should start with it. Right after a
+start, before the first health checks come back, connections may leave through
+Fallback 2.
+
+A step from one balancer to another is a VLESS hop on `127.0.0.1` (ports from 62850
+up, from 62950 up on an agent node), which keeps a user's traffic from being counted
+twice. A hop cannot carry the client's own address, so while any outbound uses it
+(`sendThrough` set to `origin` or `srcip`, PROXY protocol, `{{.Source}}` in an HTTP
+header) the panel keeps the plain loopback, and traffic that takes such a step is
+counted twice.
 
 Build the routing block — rules, balancers, and the matching observatory — here:
 

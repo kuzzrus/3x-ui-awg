@@ -1157,7 +1157,9 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
 	// Last, so no rule added above stands before the rules of the hops and no port above is taken by one.
-	bridgeBalancerFallbacks(xrayConfig)
+	if note := bridgeBalancerFallbacks(xrayConfig, balancerHopBasePort); note != "" {
+		logger.Warning("panel's own core:", note)
+	}
 	if excludedClients > 0 {
 		logger.Infof("Xray config generated: excluded %d disabled client entries across %d inbounds", excludedClients, excludedInbounds)
 	}
@@ -2347,6 +2349,8 @@ type BalancerStatus struct {
 	Running  bool     `json:"running"`
 	Override string   `json:"override"`
 	Selected []string `json:"selected"`
+	// Fallback is what the running core falls back to, which may differ from what is saved.
+	Fallback string `json:"fallback,omitempty"`
 }
 
 // GetBalancersStatus queries the running core for the live state of the
@@ -2367,6 +2371,7 @@ func (s *XrayService) GetBalancersStatus(tags []string) ([]BalancerStatus, error
 		return nil, err
 	}
 
+	fallbacks := balancerFallbackTags(process.GetConfig())
 	for _, tag := range tags {
 		info, err := api.GetBalancerInfo(tag)
 		if err != nil {
@@ -2382,6 +2387,7 @@ func (s *XrayService) GetBalancersStatus(tags []string) ([]BalancerStatus, error
 			Running:  true,
 			Override: info.Override,
 			Selected: info.Selected,
+			Fallback: fallbacks[tag],
 		})
 	}
 	return statuses, nil

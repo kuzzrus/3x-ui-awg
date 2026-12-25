@@ -203,6 +203,22 @@ describe('the balancers of the Xray template', () => {
     post.mockRestore();
   });
 
+  // A core without Fallback 1 has no step between the two: it falls back to Fallback 2 itself.
+  it('shows what this core falls back to when it has no step', async () => {
+    const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue(
+      new Msg(true, '', {
+        chain: { tag: 'chain', running: true, override: '', selected: [''], fallback: 'wp' },
+        _bl_2_chain: { tag: '_bl_2_chain', running: false, override: '', selected: null },
+      }),
+    );
+    renderTab(chained);
+
+    await waitFor(() =>
+      expect(rowOf('chain').querySelector('.ant-tag-blue')?.textContent).toBe('wp'),
+    );
+    post.mockRestore();
+  });
+
   it('takes the loopback of a deleted balancer along', async () => {
     const withLoopback = {
       outbounds: [

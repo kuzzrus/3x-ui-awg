@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -17,8 +19,10 @@ const (
 	secondFallbackKey = "fallbackTag2"
 	// balancerLoopbackPrefix starts the tags of the loopbacks that lead from a balancer to another one.
 	balancerLoopbackPrefix = xray.BalancerLoopbackPrefix
-	// balancerHopBasePort is the first port tried for the SOCKS hop that stands in for such a loopback.
+	// balancerHopBasePort is the first port tried for the VLESS hop that stands in for such a loopback.
 	balancerHopBasePort = 62850
+	// agentHopBasePort keeps an agent's hops apart from those of a panel that shares its server.
+	agentHopBasePort = 62950
 )
 
 // checkBalancerSecondFallbacks refuses a second fallback that could never take over from the first one.
@@ -128,12 +132,12 @@ func expandSecondFallbacks(cfg *xray.Config, left map[string][]string) []string 
 	return notes
 }
 
-// bridgeBalancerFallbacks replaces every loopback from one balancer to another with a SOCKS hop on this host:
-// the core counts a user's traffic once more each time a loopback dispatches it anew.
-func bridgeBalancerFallbacks(cfg *xray.Config) {
+// bridgeBalancerFallbacks replaces every loopback from one balancer to another with a VLESS hop on this host, as the
+// core counts a user's traffic once more each time a loopback dispatches it anew. It returns why it did not.
+func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 	var outbounds []json.RawMessage
 	if len(cfg.OutboundConfigs) == 0 || json.Unmarshal(cfg.OutboundConfigs, &outbounds) != nil {
-		return
+		return ""
 	}
 	usedPorts := map[int]bool{}
 	inboundTags := map[string]bool{}
@@ -141,17 +145,30 @@ func bridgeBalancerFallbacks(cfg *xray.Config) {
 		usedPorts[inbound.Port] = true
 		inboundTags[inbound.Tag] = true
 	}
+	needy, keepLoopbacks := outboundUsingClientAddress(outbounds)
 	hops := map[string]bool{}
-	port := balancerHopBasePort
+	port := basePort
 	for i, raw := range outbounds {
 		tag := balancerLoopbackOutbound(raw)
 		if tag == "" || inboundTags[tag] {
 			continue
 		}
+		if keepLoopbacks {
+			return fmt.Sprintf("outbound %q uses the client's address, which only a loopback carries: a balancer that falls back "+
+				"to another balancer charges the client once more for that step", needy)
+		}
 		for usedPorts[port] {
 			port++
 		}
-		hop, err := json.Marshal(map[string]any{"tag": tag, "protocol": "socks", "settings": map[string]any{"address": "127.0.0.1", "port": port}})
+		// VLESS, because freedom shuts private addresses to the client of a VLESS inbound by default, not of a SOCKS one.
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("3x-ui balancer hop "+tag)).String()
+		hop, err := json.Marshal(map[string]any{"tag": tag, "protocol": "vless", "settings": map[string]any{
+			"address": "127.0.0.1", "port": port, "id": id, "encryption": "none",
+		}})
+		if err != nil {
+			continue
+		}
+		settings, err := json.Marshal(map[string]any{"decryption": "none", "clients": []any{map[string]any{"id": id}}})
 		if err != nil {
 			continue
 		}
@@ -161,18 +178,74 @@ func bridgeBalancerFallbacks(cfg *xray.Config) {
 		cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
 			Listen:   json_util.RawMessage(`"127.0.0.1"`),
 			Port:     port,
-			Protocol: "socks",
-			Settings: json_util.RawMessage(`{"auth":"noauth","udp":true,"ip":"127.0.0.1"}`),
+			Protocol: "vless",
+			Settings: settings,
 			Tag:      tag,
 		})
 	}
 	if len(hops) == 0 {
-		return
+		return ""
 	}
 	if raw, err := json.Marshal(outbounds); err == nil {
 		cfg.OutboundConfigs = raw
 	}
 	putHopRulesFirst(cfg, hops)
+	return ""
+}
+
+// outboundUsingClientAddress finds an outbound that sends from, or passes on, the address of the client it serves,
+// which a hop would replace with its own.
+func outboundUsingClientAddress(outbounds []json.RawMessage) (string, bool) {
+	for _, raw := range outbounds {
+		var outbound struct {
+			Tag         string `json:"tag"`
+			Protocol    string `json:"protocol"`
+			SendThrough string `json:"sendThrough"`
+			Settings    struct {
+				ProxyProtocol int            `json:"proxyProtocol"`
+				Headers       map[string]any `json:"headers"`
+			} `json:"settings"`
+			StreamSettings struct {
+				Finalmask struct {
+					TCP []struct {
+						Type string `json:"type"`
+					} `json:"tcp"`
+				} `json:"finalmask"`
+			} `json:"streamSettings"`
+		}
+		// A field of an unexpected type is skipped, and the rest is still read.
+		_ = json.Unmarshal(raw, &outbound)
+		via, _, _ := strings.Cut(outbound.SendThrough, "/")
+		via = strings.TrimSpace(via)
+		proxyMask := false
+		for _, mask := range outbound.StreamSettings.Finalmask.TCP {
+			proxyMask = proxyMask || strings.EqualFold(mask.Type, "proxy-protocol")
+		}
+		// The HTTP outbound fills {{.Source}} in its headers with the client's address.
+		templated := strings.EqualFold(outbound.Protocol, "http") && strings.Contains(fmt.Sprint(outbound.Settings.Headers), ".Source")
+		if via == "origin" || via == "srcip" || outbound.Settings.ProxyProtocol > 0 || proxyMask || templated {
+			return outbound.Tag, true
+		}
+	}
+	return "", false
+}
+
+// balancerFallbackTags is what each balancer of a config falls back to there.
+func balancerFallbackTags(cfg *xray.Config) map[string]string {
+	var routing struct {
+		Balancers []struct {
+			Tag         string `json:"tag"`
+			FallbackTag string `json:"fallbackTag"`
+		} `json:"balancers"`
+	}
+	if cfg == nil || json.Unmarshal(cfg.RouterConfig, &routing) != nil {
+		return nil
+	}
+	fallbacks := make(map[string]string, len(routing.Balancers))
+	for _, balancer := range routing.Balancers {
+		fallbacks[balancer.Tag] = balancer.FallbackTag
+	}
+	return fallbacks
 }
 
 // balancerLoopbackOutbound is the tag of a loopback as the page writes it for a balancer that falls back to another,
