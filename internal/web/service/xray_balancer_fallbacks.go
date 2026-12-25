@@ -201,57 +201,34 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int, tunnels []string) s
 	return note
 }
 
-// clientTunnels names the tags a core may carry as reverse tunnels, which reach it through its API with no rebuild:
-// those of its own clients, switched off or not, and the fallbacks that nothing carries yet.
-func (s *XrayService) clientTunnels(db *gorm.DB, cfg *xray.Config, left map[string][]string, nodeID *int) (tags, notes []string, err error) {
-	var clients []struct {
-		NodeID  *int
-		Reverse string
-	}
-	if err = db.Model(&model.ClientRecord{}).
-		Select("inbounds.node_id, clients.reverse").
-		Joins("JOIN client_inbounds ON client_inbounds.client_id = clients.id").
-		Joins("JOIN inbounds ON inbounds.id = client_inbounds.inbound_id").
-		Where("inbounds.protocol = ? AND clients.reverse <> ?", model.VLESS, "").
-		Order("clients.id ASC").
-		Scan(&clients).Error; err != nil {
-		return nil, nil, err
-	}
-	elsewhere := map[string]bool{}
-	for _, client := range clients {
-		var reverse model.ClientReverse
-		if json.Unmarshal([]byte(client.Reverse), &reverse) != nil || reverse.Tag == "" {
-			continue
+// reverseTunnels names the outbounds a core makes itself for the reverse tunnels of its clients. Switched-off ones
+// count too: switching one on goes through the core's API and rebuilds no config.
+func (s *XrayService) reverseTunnels(db *gorm.DB, inbounds []*model.Inbound) ([]string, error) {
+	var ids []int
+	for _, inbound := range inbounds {
+		if inbound.Protocol == model.VLESS {
+			ids = append(ids, inbound.Id)
 		}
-		if !sameNode(client.NodeID, nodeID) {
-			elsewhere[reverse.Tag] = true
-		} else if !slices.Contains(tags, reverse.Tag) {
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var stored []string
+	if err := db.Model(&model.ClientRecord{}).
+		Joins("JOIN client_inbounds ON client_inbounds.client_id = clients.id").
+		Where("client_inbounds.inbound_id IN ? AND clients.reverse <> ?", ids, "").
+		Order("clients.id ASC").
+		Pluck("clients.reverse", &stored).Error; err != nil {
+		return nil, err
+	}
+	var tags []string
+	for _, raw := range stored {
+		var reverse model.ClientReverse
+		if json.Unmarshal([]byte(raw), &reverse) == nil && reverse.Tag != "" && !slices.Contains(tags, reverse.Tag) {
 			tags = append(tags, reverse.Tag)
 		}
 	}
-
-	var routing struct {
-		Balancers []struct {
-			Tag          string `json:"tag"`
-			FallbackTag  string `json:"fallbackTag"`
-			FallbackTag2 string `json:"fallbackTag2"`
-		} `json:"balancers"`
-	}
-	_ = json.Unmarshal(cfg.RouterConfig, &routing)
-	have := outboundTagSet(cfg.OutboundConfigs)
-	for _, balancer := range routing.Balancers {
-		for _, tag := range []string{balancer.FallbackTag, balancer.FallbackTag2} {
-			_, isLeft := left[tag]
-			if tag == "" || strings.HasPrefix(tag, balancerLoopbackPrefix) || have[tag] || isLeft || elsewhere[tag] || slices.Contains(tags, tag) {
-				continue
-			}
-			tags = append(tags, tag)
-			if balancer.FallbackTag2 != "" {
-				notes = append(notes, fmt.Sprintf("balancer %q falls back to %q, which no outbound or client carries yet: it is kept for a reverse tunnel that a client may bring", balancer.Tag, tag))
-			}
-		}
-	}
-	return tags, notes, nil
+	return tags, nil
 }
 
 // exitOutbound is what a hop needs to know of an outbound.
@@ -315,7 +292,7 @@ func whyLoopbackStays(routerCfg json_util.RawMessage, exits []exitOutbound, loop
 			continue
 		}
 		if exits[i].tunnel {
-			return fmt.Sprintf("%q is a client's reverse tunnel, or may become one, and only a loopback hands it the client's address", exits[i].Tag)
+			return fmt.Sprintf("the reverse tunnel %q hands on the client's address, which only a loopback carries", exits[i].Tag)
 		}
 		if exits[i].usesClientAddress() {
 			return fmt.Sprintf("outbound %q uses the client's address, which only a loopback carries", exits[i].Tag)
