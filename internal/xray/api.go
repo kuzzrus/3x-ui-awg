@@ -54,6 +54,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// BalancerLoopbackPrefix starts the tags that lead from one balancer to another, which the panel bridges with a hop.
+const BalancerLoopbackPrefix = "_bl_"
+
 // Compiled once at package load: GetTraffic runs on every traffic-stats tick,
 // so recompiling these per call is wasted work.
 var (
@@ -1870,7 +1873,8 @@ func processTraffic(matches []string, value int64, trafficMap map[string]*Traffi
 	tag := matches[2]
 	isDown := matches[3] == "downlink"
 
-	if tag == "api" {
+	// The panel's own inbounds: api, and the hops between balancers, whose bytes a user's inbound counted already.
+	if tag == "api" || (isInbound && strings.HasPrefix(tag, BalancerLoopbackPrefix)) {
 		return
 	}
 

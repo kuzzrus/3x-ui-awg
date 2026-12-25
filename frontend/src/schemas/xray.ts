@@ -163,6 +163,7 @@ export const BalancerFormSchema = z
     strategy: BalancerStrategyTypeSchema.default('random'),
     selector: z.array(z.string()),
     fallbackTag: z.string().default(''),
+    fallbackTag2: z.string().default(''),
     settings: BalancerStrategySettingsSchema.optional(),
     // The nodes the balancer sends traffic out through, and the client that logs in to them.
     nodeIds: z.array(z.number().int().positive()).default([]),

@@ -1,0 +1,208 @@
+package service
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+)
+
+func balancerWithTwoFallbacks() map[string]any {
+	return map[string]any{
+		"tag": "ee-lv", "selector": []any{"lv_up"}, "strategy": map[string]any{"type": "leastPing"},
+		"fallbackTag": "ee_up", "fallbackTag2": "wireproxy",
+	}
+}
+
+func useObservatory(t *testing.T, observatory any) {
+	t.Helper()
+	editTemplate(t, func(template map[string]any) { template["observatory"] = observatory })
+}
+
+// bothCores are the two builds a template goes through: the panel's own core and an agent's.
+func bothCores(node int) map[string]func() (*xray.Config, error) {
+	svc := &XrayService{}
+	return map[string]func() (*xray.Config, error){
+		"panel": svc.GetXrayConfig,
+		"agent": func() (*xray.Config, error) { return svc.GetAgentConfig(node) },
+	}
+}
+
+func outboundNamed(t *testing.T, cfg *xray.Config, tag string) map[string]any {
+	t.Helper()
+	var list []map[string]any
+	if err := json.Unmarshal(cfg.OutboundConfigs, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, outbound := range list {
+		if outbound["tag"] == tag {
+			return outbound
+		}
+	}
+	t.Fatalf("the config has no outbound %q", tag)
+	return nil
+}
+
+func inboundNamed(cfg *xray.Config, tag string) *xray.InboundConfig {
+	for i := range cfg.InboundConfigs {
+		if cfg.InboundConfigs[i].Tag == tag {
+			return &cfg.InboundConfigs[i]
+		}
+	}
+	return nil
+}
+
+func TestSecondFallbackReachesThePanelsCoreAndAnAgents(t *testing.T) {
+	setupSettingTestDB(t)
+	node := seedAgentRow(t, "agent")
+	addTemplateOutbounds(t, hop("lv_up", nil), hop("ee_up", nil), hop("wireproxy", nil))
+	useBalancers(t, []any{balancerWithTwoFallbacks()}, ruleToBalancer("example.com", "ee-lv"))
+	useObservatory(t, map[string]any{"subjectSelector": []any{"lv_up"}, "probeURL": "https://www.google.com/generate_204"})
+
+	const step = "_bl_2_ee-lv"
+	for name, build := range bothCores(node) {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			main := balancerNamed(t, cfg, "ee-lv")
+			if main["fallbackTag"] != step || main["fallbackTag2"] != nil {
+				t.Fatalf("the balancer the core got is %v", main)
+			}
+			want := map[string]any{"tag": step, "selector": []any{"ee_up"}, "strategy": map[string]any{"type": "leastPing"}, "fallbackTag": "wireproxy"}
+			if got := balancerNamed(t, cfg, step); !reflect.DeepEqual(got, want) {
+				t.Fatalf("the second step is %v, want %v", got, want)
+			}
+			link := outboundNamed(t, cfg, step)
+			wantLink := map[string]any{"tag": step, "protocol": "socks", "settings": map[string]any{"address": "127.0.0.1", "port": float64(62850)}}
+			if !reflect.DeepEqual(link, wantLink) {
+				t.Fatalf("the hop's outbound is %v, want %v", link, wantLink)
+			}
+			if in := inboundNamed(cfg, step); in == nil || in.Port != 62850 || in.Protocol != "socks" || string(in.Listen) != `"127.0.0.1"` {
+				t.Fatalf("the hop's inbound is %+v", in)
+			}
+			rules, _ := routingOf(t, cfg)["rules"].([]any)
+			wantRule := map[string]any{"type": "field", "inboundTag": []any{step}, "balancerTag": step}
+			if !reflect.DeepEqual(rules[0], wantRule) {
+				t.Fatalf("the first rule is %v, want %v", rules[0], wantRule)
+			}
+			var observatory struct {
+				SubjectSelector []string `json:"subjectSelector"`
+			}
+			if err := json.Unmarshal(cfg.Observatory, &observatory); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(observatory.SubjectSelector, []string{"lv_up", "ee_up"}) {
+				t.Fatalf("the observatory probes %v", observatory.SubjectSelector)
+			}
+		})
+	}
+
+	// A hand-edited template may hold a null observatory, which must not take the panel down.
+	useObservatory(t, nil)
+	if _, err := (&XrayService{}).GetXrayConfig(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSecondFallbackTakesTheFirstOnesPlaceOnACoreWithoutIt(t *testing.T) {
+	setupSettingTestDB(t)
+	node := seedAgentRow(t, "agent")
+	t.Cleanup(func() { setAgentConfigProblem(node, "") })
+	addTemplateOutbounds(t, hop("lv_up", nil), hop("ee_up", map[string]any{"nodeTags": []any{"eu"}}), hop("wireproxy", nil))
+	useBalancers(t, []any{balancerWithTwoFallbacks()}, ruleToBalancer("example.com", "ee-lv"))
+	useObservatory(t, map[string]any{"subjectSelector": []any{"lv_up"}})
+
+	for name, build := range bothCores(node) {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := balancerNamed(t, cfg, "ee-lv")["fallbackTag"]; got != "wireproxy" {
+				t.Fatalf("the balancer falls back to %v, want the second fallback", got)
+			}
+			if in := inboundNamed(cfg, "_bl_2_ee-lv"); in != nil {
+				t.Fatalf("a hop was built for a step the core does not have: %+v", in)
+			}
+		})
+	}
+	if problem := agentConfigProblem(node); !strings.Contains(problem, `its second fallback "wireproxy" takes that place`) {
+		t.Fatalf("the node's row says %q", problem)
+	}
+}
+
+// The hop must not take a port an inbound has, its rule must stand before a master's catch-all, and a loopback the
+// operator wrote for something else stays one.
+func TestLoopbackHopKeepsClearOfTheRestOfTheConfig(t *testing.T) {
+	setupSettingTestDB(t)
+	addTemplateOutbounds(t, hop("ee_up", nil),
+		map[string]any{"tag": "_bl_ee-wp", "protocol": "loopback", "settings": map[string]any{"inboundTag": "_bl_ee-wp"}},
+		map[string]any{"tag": "mine", "protocol": "loopback", "settings": map[string]any{"inboundTag": "mine"}})
+	editTemplate(t, func(template map[string]any) {
+		template["inbounds"] = append(template["inbounds"].([]any),
+			map[string]any{"tag": "taken", "listen": "127.0.0.1", "port": 62850, "protocol": "socks", "settings": map[string]any{}})
+	})
+	useBalancers(t, []any{map[string]any{"tag": "ee-wp", "selector": []any{"ee_up"}}},
+		map[string]any{"type": "field", "inboundTag": []any{"_bl_ee-wp"}, "balancerTag": "ee-wp"},
+		map[string]any{"type": "field", "inboundTag": []any{"mine"}, "outboundTag": "ee_up"})
+	pushed := model.MasterRouting{MasterGuid: "master", Rules: `[{"type":"field","network":"tcp,udp","outboundTag":"direct"}]`, Hash: "h"}
+	if err := database.GetDB().Create(&pushed).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := (&XrayService{}).GetXrayConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := inboundNamed(cfg, "_bl_ee-wp"); in == nil || in.Port != 62851 {
+		t.Fatalf("the hop's inbound is %+v, want it on the next free port", in)
+	}
+	rules, _ := routingOf(t, cfg)["rules"].([]any)
+	if first, _ := rules[0].(map[string]any); !reflect.DeepEqual(first["inboundTag"], []any{"_bl_ee-wp"}) {
+		t.Fatalf("the first rule is %v: a catch-all before the hop's rule takes its traffic", rules[0])
+	}
+	if got := outboundNamed(t, cfg, "mine")["protocol"]; got != "loopback" || inboundNamed(cfg, "mine") != nil {
+		t.Fatalf("the operator's loopback became %v", got)
+	}
+}
+
+func TestCheckXrayConfigRefusesASecondFallbackThatCannotWork(t *testing.T) {
+	setupSettingTestDB(t)
+	for _, tc := range []struct {
+		name          string
+		first, second any
+		refused       bool
+	}{
+		{"no first fallback", nil, "blocked", true},
+		{"the first is a balancer", "_bl_other", "blocked", true},
+		{"the first once more", "direct", "direct", true},
+		{"not a tag", "direct", []any{"blocked"}, true},
+		{"another outbound", "direct", "blocked", false},
+		{"left empty", "direct", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			balancer := map[string]any{"tag": "b", "selector": []any{"direct"}, "fallbackTag2": tc.second}
+			if tc.first != nil {
+				balancer["fallbackTag"] = tc.first
+			}
+			raw, err := json.Marshal(map[string]any{
+				"outbounds": []any{hop("direct", nil), map[string]any{"tag": "blocked", "protocol": "blackhole"}},
+				"routing":   map[string]any{"balancers": []any{balancer}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = (&XraySettingService{}).CheckXrayConfig(string(raw))
+			refused := err != nil && strings.Contains(err.Error(), "balancer 1: fallbackTag2")
+			if refused != tc.refused || (!tc.refused && err != nil) {
+				t.Fatalf("CheckXrayConfig: %v", err)
+			}
+		})
+	}
+}

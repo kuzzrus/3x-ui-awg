@@ -27,4 +27,20 @@ describe('DeletionImpactList', () => {
     expect(screen.getByText('Balancer b1 — removed (no targets left)')).toBeTruthy();
     expect(screen.getByText('Balancer b2 — its fallback is cleared')).toBeTruthy();
   });
+
+  it('names the second fallback that takes the place of a deleted first one', () => {
+    const tt = {
+      outbounds: [{ tag: 'ee' }, { tag: 'wp' }],
+      routing: {
+        rules: [],
+        balancers: [{ tag: 'pool', selector: ['lv'], fallbackTag: 'ee', fallbackTag2: 'wp' }],
+      },
+    } as unknown as XraySettingsValue;
+
+    render(<DeletionImpactList impact={planOutboundDeletion(tt, 0)} />);
+
+    expect(
+      screen.getByText('Balancer pool — its fallback is removed and wp takes its place'),
+    ).toBeTruthy();
+  });
 });

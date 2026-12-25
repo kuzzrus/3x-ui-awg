@@ -31,7 +31,14 @@ export interface RuleImpact {
 
 export interface BalancerImpact {
   tag: string;
-  reason: 'selectorEmptied' | 'selectorNarrowed' | 'fallbackCleared';
+  reason:
+    | 'selectorEmptied'
+    | 'selectorNarrowed'
+    | 'fallbackCleared'
+    | 'fallbackPromoted'
+    | 'secondFallbackCleared';
+  /** The second fallback that takes the first one's place. */
+  to?: string;
 }
 
 /** What a deletion changes besides the entry itself: whatever `applyCleanup` rewrites must be listed, or the dialog hides it. */
@@ -114,8 +121,12 @@ function balancersEditedBy(
     if (Array.isArray(b.selector) && b.selector.some((s) => removedOutbounds.has(s))) {
       edited.push({ tag, reason: 'selectorNarrowed' });
     }
-    if (losesFallback(b, removedOutbounds, removedBalancers)) {
-      edited.push({ tag, reason: 'fallbackCleared' });
+    const rewrite = fallbackRewrite(b, removedOutbounds, removedBalancers);
+    if (rewrite) {
+      const { reason, fallbackTag } = rewrite;
+      edited.push(
+        reason === 'fallbackPromoted' ? { tag, reason, to: fallbackTag } : { tag, reason },
+      );
     }
   });
   return edited;
@@ -190,6 +201,24 @@ function losesFallback(
   return target !== null && removedBalancers.has(target);
 }
 
+// How a deletion rewrites a balancer's fallbacks, if it does: the second one moves up when only the first one goes.
+// Either way no second one is left, and `fallbackTag` is what the balancer falls back to afterwards.
+function fallbackRewrite(
+  b: BalancerObject,
+  removedOutbounds: Set<string>,
+  removedBalancers: Set<string>,
+): { fallbackTag: string; reason: BalancerImpact['reason'] } | null {
+  const first = typeof b?.fallbackTag === 'string' ? b.fallbackTag : '';
+  const second = typeof b?.fallbackTag2 === 'string' ? b.fallbackTag2 : '';
+  const losesSecond = second !== '' && removedOutbounds.has(second);
+  if (losesFallback(b, removedOutbounds, removedBalancers)) {
+    return second && !losesSecond
+      ? { fallbackTag: second, reason: 'fallbackPromoted' }
+      : { fallbackTag: '', reason: 'fallbackCleared' };
+  }
+  return losesSecond ? { fallbackTag: first, reason: 'secondFallbackCleared' } : null;
+}
+
 function applyCleanup(
   tt: XraySettingsValue,
   removedOutbounds: Set<string>,
@@ -221,8 +250,10 @@ function applyCleanup(
           balancer.selector = [NODES_SELECTOR];
         }
       }
-      if (losesFallback(balancer, removedOutbounds, removedBalancers)) {
-        balancer.fallbackTag = '';
+      const rewrite = fallbackRewrite(balancer, removedOutbounds, removedBalancers);
+      if (rewrite) {
+        balancer.fallbackTag = rewrite.fallbackTag;
+        delete balancer.fallbackTag2;
       }
       survivors.push(balancer);
     }

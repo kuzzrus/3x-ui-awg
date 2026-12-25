@@ -2,9 +2,23 @@ package xray
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 )
+
+// A hop between balancers takes bytes a user's inbound has counted already.
+func TestProcessTrafficLeavesOutThePanelsOwnInbounds(t *testing.T) {
+	trafficMap := make(map[string]*Traffic)
+	for _, stat := range [][2]string{{"inbound", "api"}, {"inbound", "_bl_pool"}, {"outbound", "_bl_pool"}, {"inbound", "in-443"}} {
+		processTraffic([]string{"", stat[0], stat[1], "uplink"}, 5, trafficMap)
+	}
+	got := slices.Sorted(maps.Keys(trafficMap))
+	if want := []string{"inbound:in-443", "outbound:_bl_pool"}; !slices.Equal(got, want) {
+		t.Fatalf("counted %v, want %v", got, want)
+	}
+}
 
 // TestProcessTrafficDoesNotCollideInboundAndOutboundTags verifies that an
 // inbound and an outbound sharing the same tag maintain independent counters.

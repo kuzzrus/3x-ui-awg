@@ -279,6 +279,45 @@ describe('outbound deletion', () => {
     ]);
   });
 
+  const twoFallbacks = () =>
+    tpl({
+      outbounds: [{ tag: 'ee' }, { tag: 'wp' }, { tag: 'lv' }],
+      routing: {
+        rules: [],
+        balancers: [{ tag: 'pool', selector: ['lv'], fallbackTag: 'ee', fallbackTag2: 'wp' }],
+      },
+    });
+
+  it('puts Fallback 2 in the place of a deleted Fallback 1, and says so', () => {
+    const tt = twoFallbacks();
+    expect(planOutboundDeletion(tt, 0).balancers).toEqual([
+      { tag: 'pool', reason: 'fallbackPromoted', to: 'wp' },
+    ]);
+
+    applyOutboundDeletion(tt, 0);
+    expect(tt.routing!.balancers![0]).toEqual({ tag: 'pool', selector: ['lv'], fallbackTag: 'wp' });
+  });
+
+  it('clears a deleted Fallback 2 and keeps Fallback 1', () => {
+    const tt = twoFallbacks();
+    expect(planOutboundDeletion(tt, 1).balancers).toEqual([
+      { tag: 'pool', reason: 'secondFallbackCleared' },
+    ]);
+
+    applyOutboundDeletion(tt, 1);
+    expect(tt.routing!.balancers![0]).toEqual({ tag: 'pool', selector: ['lv'], fallbackTag: 'ee' });
+  });
+
+  it('clears both fallbacks when both outbounds are deleted', () => {
+    const tt = twoFallbacks();
+    expect(planOutboundsDeletion(tt, [0, 1]).balancers).toEqual([
+      { tag: 'pool', reason: 'fallbackCleared' },
+    ]);
+
+    applyOutboundsDeletion(tt, [0, 1]);
+    expect(tt.routing!.balancers![0]).toEqual({ tag: 'pool', selector: ['lv'], fallbackTag: '' });
+  });
+
   it('names the outbounds that chain through the deleted one, and none that chain elsewhere', () => {
     const tt = tpl({
       outbounds: [

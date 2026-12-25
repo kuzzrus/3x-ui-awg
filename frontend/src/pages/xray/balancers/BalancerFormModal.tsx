@@ -53,6 +53,7 @@ function initialState(balancer: BalancerFormValue | null): BalancerFormValues {
       strategy: 'random',
       selector: [],
       fallbackTag: '',
+      fallbackTag2: '',
       nodeIds: [],
       nodeClient: '',
     };
@@ -62,6 +63,7 @@ function initialState(balancer: BalancerFormValue | null): BalancerFormValues {
     strategy: (balancer.strategy ?? 'random') as BalancerStrategyType,
     selector: [...(balancer.selector ?? [])],
     fallbackTag: balancer.fallbackTag ?? '',
+    fallbackTag2: balancer.fallbackTag2 ?? '',
     settings: balancer.settings,
     nodeIds: [...balancer.nodeIds],
     nodeClient: balancer.nodeClient,
@@ -206,6 +208,22 @@ export default function BalancerFormModal({
     [balancerTags, fallbackTag],
   );
 
+  // A second fallback follows an outbound: a balancer as Fallback 1 has a fallback of its own.
+  const secondAllowed = fallbackTag !== '' && !isFallbackBalancer;
+  const fallbackTag2 = useWatch({ control: methods.control, name: 'fallbackTag2' }) ?? '';
+  const secondOptions = useMemo(
+    () => [
+      { value: '', label: `(${t('none')})` },
+      ...outboundTags.filter((tg) => tg !== fallbackTag).map((tg) => ({ value: tg, label: tg })),
+    ],
+    [outboundTags, fallbackTag, t],
+  );
+  // The panel reaches Fallback 2 through a balancer that selects Fallback 1 by the start of its tag.
+  const sharingStart =
+    secondAllowed && fallbackTag2
+      ? outboundTags.filter((tg) => tg !== fallbackTag && tg.startsWith(fallbackTag))
+      : [];
+
   function submit() {
     const values = methods.getValues();
     const parsed = BalancerFormSchema.safeParse(values);
@@ -327,9 +345,34 @@ export default function BalancerFormModal({
             label={t('pages.xray.balancer.fallback')}
             extra={t('pages.xray.balancer.fallbackBalancerHint')}
             transform={{ output: (v) => v ?? '' }}
+            onAfterChange={(next) => {
+              const second = methods.getValues('fallbackTag2');
+              if (!next || balancerTags.includes(next as string) || next === second) {
+                methods.setValue('fallbackTag2', '');
+              }
+            }}
           >
             <Select allowClear options={fallbackOptions} />
           </FormField>
+          <FormField
+            name="fallbackTag2"
+            label={t('pages.xray.balancer.fallback2')}
+            extra={t('pages.xray.balancer.fallback2Hint')}
+            transform={{ output: (v) => v ?? '' }}
+          >
+            <Select allowClear disabled={!secondAllowed} options={secondOptions} />
+          </FormField>
+          {sharingStart.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title={t('pages.xray.balancer.fallbackPrefixWarning', {
+                tag: fallbackTag,
+                others: sharingStart.join(', '),
+              })}
+              style={{ marginBottom: 16 }}
+            />
+          )}
           {isFallbackBalancer && !wouldCreateCycle && (
             <Alert
               type="info"

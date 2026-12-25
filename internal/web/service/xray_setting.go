@@ -125,6 +125,9 @@ func (t *xrayTemplate) check(s *XraySettingService, raw string) error {
 	if err := checkBalancerNodeMembers(xrayConfig.RouterConfig); err != nil {
 		return err
 	}
+	if err := checkBalancerSecondFallbacks(xrayConfig.RouterConfig); err != nil {
+		return err
+	}
 	shared := subscriptionOutboundTags()
 	if err := checkSharedEntriesReachTheirOutbounds(xrayConfig.RouterConfig, xrayConfig.OutboundConfigs, shared); err != nil {
 		return err

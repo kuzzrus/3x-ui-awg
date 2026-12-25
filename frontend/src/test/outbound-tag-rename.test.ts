@@ -42,6 +42,13 @@ describe('propagateOutboundTagRename', () => {
     expect(t.routing?.balancers?.[0]?.fallbackTag).toBe('external-vps');
   });
 
+  it('renames a second fallback, which names an outbound too', () => {
+    const t = baseTemplate();
+    t.routing!.balancers![0].fallbackTag2 = 'direct';
+    propagateOutboundTagRename(t, 'direct', 'plain');
+    expect(t.routing?.balancers?.[0]?.fallbackTag2).toBe('plain');
+  });
+
   it('updates sockopt dialerProxy references in other outbounds', () => {
     const t = baseTemplate();
     (

@@ -35,6 +35,7 @@ import {
   ensureBalancerLoopback,
   removeBalancerLoopbackIfOrphaned,
   propagateBalancerTagRename,
+  secondStepTagFor,
 } from './balancer-loopback';
 import { planBalancerDeletion, applyBalancerDeletion } from '../reference-cleanup';
 import DeletionImpactList from '../DeletionImpactList';
@@ -73,6 +74,7 @@ interface BalancerRow {
   strategy: BalancerStrategyType;
   selector: string[];
   fallbackTag: string;
+  fallbackTag2: string;
   displayFallbackTag: string;
   settings?: BalancerStrategySettings;
   nodeClient: string;
@@ -120,6 +122,7 @@ export default function BalancersTab({
       strategy: (b.strategy?.type ?? 'random') as BalancerStrategyType,
       selector: (b.selector || []).filter((s) => s !== NODES_SELECTOR),
       fallbackTag: b.fallbackTag || '',
+      fallbackTag2: b.fallbackTag2 || '',
       displayFallbackTag: resolveLoopbackFallback(templateSettings!, b.fallbackTag || ''),
       settings: b.strategy?.settings,
       nodeClient: b.nodeMembers?.client ?? '',
@@ -174,7 +177,7 @@ export default function BalancersTab({
   const liveTags = useMemo(
     () =>
       rows
-        .map((r) => r.tag)
+        .flatMap((r) => (r.fallbackTag2 ? [r.tag, secondStepTagFor(r.tag)] : [r.tag]))
         .filter(Boolean)
         .join(','),
     [rows],
@@ -260,6 +263,9 @@ export default function BalancersTab({
         wire.fallbackTag = loopbackTagFor(form.fallbackTag);
       } else {
         wire.fallbackTag = form.fallbackTag || '';
+        if (form.fallbackTag && form.fallbackTag2 && form.fallbackTag2 !== form.fallbackTag) {
+          wire.fallbackTag2 = form.fallbackTag2;
+        }
       }
 
       if (editingIndex == null) {
@@ -418,10 +424,13 @@ export default function BalancersTab({
     },
     {
       title: 'Fallback',
-      dataIndex: 'displayFallbackTag',
       key: 'displayFallbackTag',
       align: 'center',
       width: 160,
+      render: (_v, record) =>
+        record.fallbackTag2
+          ? `${record.displayFallbackTag} → ${record.fallbackTag2}`
+          : record.displayFallbackTag,
     },
     {
       title: t('pages.xray.balancerLive'),
@@ -439,11 +448,16 @@ export default function BalancersTab({
         }
         const resolve = (tag: string) =>
           isBalancerLoopbackTag(tag) ? resolveLoopbackFallback(templateSettings!, tag) : tag;
+        // While the selector is dead, the step between the two fallbacks says which of them carries the traffic.
+        const step = record.fallbackTag2 ? liveStatus[secondStepTagFor(record.tag)] : undefined;
+        const fallbackNow = step?.running
+          ? step.selected?.[0] || record.fallbackTag2
+          : record.displayFallbackTag;
         const picked = live.override
           ? resolve(live.override)
           : live.selected?.[0]
             ? resolve(live.selected[0])
-            : record.displayFallbackTag;
+            : fallbackNow;
         const tooltipText = live.override
           ? resolve(live.override)
           : (live.selected || []).map(resolve).join(', ');

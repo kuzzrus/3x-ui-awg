@@ -16,6 +16,11 @@ export function loopbackTagFor(targetBalancerTag: string): string {
   return LOOPBACK_PREFIX + targetBalancerTag;
 }
 
+// The balancer the panel puts between a balancer's two fallbacks, as internal/web/service names it.
+export function secondStepTagFor(balancerTag: string): string {
+  return `${LOOPBACK_PREFIX}2_${balancerTag}`;
+}
+
 export function balancerTagFromLoopback(loopbackTag: string): string | null {
   if (!isBalancerLoopbackTag(loopbackTag)) return null;
   return loopbackTag.slice(LOOPBACK_PREFIX.length);

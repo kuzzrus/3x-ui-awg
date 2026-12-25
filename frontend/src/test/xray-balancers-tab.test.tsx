@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 
 import BalancersTab from '@/pages/xray/balancers/BalancersTab';
 import type { SetTemplate, XraySettingsValue } from '@/hooks/useXraySetting';
+import { HttpUtil, Msg } from '@/utils';
 import { renderWithProviders } from './test-utils';
 
 vi.mock('@/api/queries/useNodesQuery', () => ({
@@ -152,6 +153,54 @@ describe('the balancers of the Xray template', () => {
       Record<string, unknown>
     >;
     expect(balancers[1]).toEqual({ tag: 'plain', selector: ['direct'], fallbackTag: '' });
+  });
+
+  const chained = {
+    outbounds: [{ tag: 'lv' }, { tag: 'ee' }, { tag: 'wp' }],
+    routing: {
+      rules: [],
+      balancers: [
+        {
+          tag: 'chain',
+          selector: ['lv'],
+          strategy: { type: 'leastPing' },
+          fallbackTag: 'ee',
+          fallbackTag2: 'wp',
+        },
+      ],
+    },
+  } as unknown as XraySettingsValue;
+
+  it('shows both fallbacks and keeps them when the balancer is edited and saved', async () => {
+    const setTemplateSettings = renderTab(chained);
+    expect(rowOf('chain').textContent).toContain('ee → wp');
+
+    editAndSave('chain');
+
+    await waitFor(() => expect(setTemplateSettings).toHaveBeenCalledTimes(1));
+    const balancers = savedTemplate(setTemplateSettings, chained).routing?.balancers;
+    expect(balancers?.[0]).toMatchObject({ fallbackTag: 'ee', fallbackTag2: 'wp' });
+  });
+
+  // The balancer itself picks nothing while its selector is dead: which fallback carries the traffic is what the
+  // step between them picked.
+  it.each([
+    ['the step picks Fallback 1', ['ee'], 'ee'],
+    ['the step picks nothing', [''], 'wp'],
+  ])('shows the live fallback when %s', async (_name, stepPicks, shown) => {
+    const post = vi.spyOn(HttpUtil, 'post').mockResolvedValue(
+      new Msg(true, '', {
+        chain: { tag: 'chain', running: true, override: '', selected: [''] },
+        _bl_2_chain: { tag: '_bl_2_chain', running: true, override: '', selected: stepPicks },
+      }),
+    );
+    renderTab(chained);
+
+    await waitFor(() =>
+      expect(rowOf('chain').querySelector('.ant-tag-blue')?.textContent).toBe(shown),
+    );
+    expect(post.mock.calls[0][1]).toEqual({ tags: 'chain,_bl_2_chain' });
+    post.mockRestore();
   });
 
   it('takes the loopback of a deleted balancer along', async () => {

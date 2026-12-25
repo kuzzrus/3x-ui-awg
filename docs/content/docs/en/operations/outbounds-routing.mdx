@@ -407,6 +407,19 @@ need a health monitor, which Xray places at the **top level** of the config
 report balancer status and **override** a balancer to a specific outbound for
 testing.
 
+### Fallbacks
+
+**Fallback 1** takes the traffic when nothing in the selector answers: an outbound,
+or another balancer. With an outbound as Fallback 1 you can also set **Fallback 2**,
+which takes over when Fallback 1 does not answer either: for example `lv` in the
+selector, `ee` as Fallback 1 and `warp` as Fallback 2. A balancer with a fallback
+needs a health monitor whatever its strategy, and the panel adds it.
+
+To get to Fallback 2 the panel builds a second balancer that selects Fallback 1 by
+the start of its tag, so no other outbound tag should start with it. A step from
+one balancer to another is a SOCKS hop on `127.0.0.1` (ports from 62850 up), which
+keeps a user's traffic from being counted twice.
+
 Build the routing block — rules, balancers, and the matching observatory — here:
 
 <RoutingBuilder />

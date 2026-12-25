@@ -1039,8 +1039,9 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	if err := transformAmneziaWGOutbounds(xrayConfig); err != nil {
 		return nil, "", err
 	}
+	secondFallbackNotes := expandSecondFallbacks(xrayConfig, left)
 	nodeOutbounds := s.expandNodeBalancers(xrayConfig)
-	for _, note := range repairLeftOut(xrayConfig, left) {
+	for _, note := range append(secondFallbackNotes, repairLeftOut(xrayConfig, left)...) {
 		logger.Warning("panel's own core:", note)
 	}
 	if redactOpenVPN {
@@ -1155,6 +1156,8 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
+	// Last, so no rule added above stands before the rules of the hops and no port above is taken by one.
+	bridgeBalancerFallbacks(xrayConfig)
 	if excludedClients > 0 {
 		logger.Infof("Xray config generated: excluded %d disabled client entries across %d inbounds", excludedClients, excludedInbounds)
 	}
