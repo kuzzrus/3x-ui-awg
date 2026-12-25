@@ -231,6 +231,59 @@ func TestAnExitThatUsesTheClientsAddressKeepsTheLoopback(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatTheStepCanReachKeepsTheLoopback(t *testing.T) {
+	fromClient := func(tag string) map[string]any { return hop(tag, map[string]any{"sendThrough": "origin"}) }
+	tunnel := map[string]any{"tag": "office", "protocol": "vless", "settings": map[string]any{
+		"address": "192.0.2.1", "port": 443, "id": "11111111-1111-4111-8111-111111111111", "encryption": "none",
+		"reverse": map[string]any{"tag": "from-office"},
+	}}
+	everything := map[string]any{"type": "field", "network": "tcp,udp", "balancerTag": "lv-ee"}
+	for _, tc := range []struct {
+		name    string
+		exit    map[string]any
+		rules   []any
+		bridged bool
+	}{
+		{
+			"an exit no balancer reaches", fromClient("multi_ip"),
+			[]any{map[string]any{"type": "field", "domain": []any{"example.com"}, "outboundTag": "multi_ip"}},
+			true,
+		},
+		{"a dialer proxy behind the step", fromClient("front"), nil, false},
+		{"a reverse tunnel with its own exit", tunnel, []any{
+			map[string]any{"type": "field", "inboundTag": []any{"from-office"}, "outboundTag": "direct"}, everything,
+		}, true},
+		{"a reverse tunnel that the step takes", tunnel, []any{everything}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupSettingTestDB(t)
+			node := seedAgentRow(t, "agent")
+			t.Cleanup(func() { setAgentConfigProblem(node, "") })
+			exit := map[string]any{}
+			if tc.exit["tag"] == "front" {
+				exit["streamSettings"] = map[string]any{"sockopt": map[string]any{"dialerProxy": "front"}}
+			}
+			addTemplateOutbounds(t, hop("ee_up", exit), tc.exit,
+				map[string]any{"tag": "_bl_ee-wp", "protocol": "loopback", "settings": map[string]any{"inboundTag": "_bl_ee-wp"}})
+			useBalancers(t, []any{
+				map[string]any{"tag": "lv-ee", "selector": []any{"lv_up"}, "fallbackTag": "_bl_ee-wp"},
+				map[string]any{"tag": "ee-wp", "selector": []any{"ee_up"}},
+			}, append([]any{map[string]any{"type": "field", "inboundTag": []any{"_bl_ee-wp"}, "balancerTag": "ee-wp"}}, tc.rules...)...)
+
+			want := map[bool]string{true: "vless", false: "loopback"}[tc.bridged]
+			for name, build := range bothCores(node) {
+				cfg, err := build()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := outboundNamed(t, cfg, "_bl_ee-wp")["protocol"]; got != want {
+					t.Fatalf("%s: the step is a %v, want a %s", name, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckXrayConfigRefusesASecondFallbackThatCannotWork(t *testing.T) {
 	setupSettingTestDB(t)
 	for _, tc := range []struct {

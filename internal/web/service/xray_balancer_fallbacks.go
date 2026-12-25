@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -132,8 +130,8 @@ func expandSecondFallbacks(cfg *xray.Config, left map[string][]string) []string 
 	return notes
 }
 
-// bridgeBalancerFallbacks replaces every loopback from one balancer to another with a VLESS hop on this host, as the
-// core counts a user's traffic once more each time a loopback dispatches it anew. It returns why it did not.
+// bridgeBalancerFallbacks replaces the loopbacks from one balancer to another with VLESS hops on this host, as the
+// core counts a user's traffic once more each time a loopback dispatches it anew. It returns why it left one.
 func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 	var outbounds []json.RawMessage
 	if len(cfg.OutboundConfigs) == 0 || json.Unmarshal(cfg.OutboundConfigs, &outbounds) != nil {
@@ -145,23 +143,24 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 		usedPorts[inbound.Port] = true
 		inboundTags[inbound.Tag] = true
 	}
-	needy, keepLoopbacks := outboundUsingClientAddress(outbounds)
+	exits := readExits(outbounds)
 	hops := map[string]bool{}
+	note := ""
 	port := basePort
 	for i, raw := range outbounds {
 		tag := balancerLoopbackOutbound(raw)
 		if tag == "" || inboundTags[tag] {
 			continue
 		}
-		if keepLoopbacks {
-			return fmt.Sprintf("outbound %q uses the client's address, which only a loopback carries: a balancer that falls back "+
-				"to another balancer charges the client once more for that step", needy)
+		if why := whyLoopbackStays(cfg.RouterConfig, exits, tag); why != "" {
+			note = why + ": a balancer that falls back to another balancer charges the client once more for that step"
+			continue
 		}
 		for usedPorts[port] {
 			port++
 		}
 		// VLESS, because freedom shuts private addresses to the client of a VLESS inbound by default, not of a SOCKS one.
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("3x-ui balancer hop "+tag)).String()
+		id := xray.BalancerHopID(tag)
 		hop, err := json.Marshal(map[string]any{"tag": tag, "protocol": "vless", "settings": map[string]any{
 			"address": "127.0.0.1", "port": port, "id": id, "encryption": "none",
 		}})
@@ -184,50 +183,175 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 		})
 	}
 	if len(hops) == 0 {
-		return ""
+		return note
 	}
 	if raw, err := json.Marshal(outbounds); err == nil {
 		cfg.OutboundConfigs = raw
 	}
 	putHopRulesFirst(cfg, hops)
+	return note
+}
+
+// exitOutbound is what a hop needs to know of an outbound.
+type exitOutbound struct {
+	Tag         string `json:"tag"`
+	Protocol    string `json:"protocol"`
+	SendThrough string `json:"sendThrough"`
+	Settings    struct {
+		InboundTag    string         `json:"inboundTag"`
+		ProxyProtocol int            `json:"proxyProtocol"`
+		Headers       map[string]any `json:"headers"`
+		Reverse       struct {
+			Tag string `json:"tag"`
+		} `json:"reverse"`
+	} `json:"settings"`
+	ProxySettings struct {
+		Tag string `json:"tag"`
+	} `json:"proxySettings"`
+	StreamSettings struct {
+		Sockopt struct {
+			DialerProxy string `json:"dialerProxy"`
+		} `json:"sockopt"`
+		Finalmask struct {
+			TCP []struct {
+				Type string `json:"type"`
+			} `json:"tcp"`
+		} `json:"finalmask"`
+	} `json:"streamSettings"`
+}
+
+func readExits(outbounds []json.RawMessage) []exitOutbound {
+	exits := make([]exitOutbound, len(outbounds))
+	for i, raw := range outbounds {
+		// A field of an unexpected type is skipped, and the rest is still read.
+		_ = json.Unmarshal(raw, &exits[i])
+	}
+	return exits
+}
+
+// usesClientAddress reports an outbound that sends from, or passes on, the address of the client it serves,
+// which a hop would replace with its own.
+func (o *exitOutbound) usesClientAddress() bool {
+	via, _, _ := strings.Cut(o.SendThrough, "/")
+	via = strings.TrimSpace(via)
+	proxyMask := false
+	for _, mask := range o.StreamSettings.Finalmask.TCP {
+		proxyMask = proxyMask || strings.EqualFold(mask.Type, "proxy-protocol")
+	}
+	// The HTTP outbound fills {{.Source}} in its headers with the client's address.
+	templated := strings.EqualFold(o.Protocol, "http") && strings.Contains(fmt.Sprint(o.Settings.Headers), ".Source")
+	return via == "origin" || via == "srcip" || o.Settings.ProxyProtocol > 0 || proxyMask || templated
+}
+
+// whyLoopbackStays is what a hop in place of this loopback would change for the traffic that takes it, if anything.
+func whyLoopbackStays(routerCfg json_util.RawMessage, exits []exitOutbound, loopback string) string {
+	behind := routedFrom(routerCfg, exits, loopback)
+	for i := range exits {
+		if behind[exits[i].Tag] && exits[i].usesClientAddress() {
+			return fmt.Sprintf("outbound %q uses the client's address, which only a loopback carries", exits[i].Tag)
+		}
+	}
+	// A direct exit refuses the traffic of a reverse tunnel, but takes it once it has come through a hop.
+	for _, exit := range exits {
+		if tunnel := exit.Settings.Reverse.Tag; tunnel != "" && routedFrom(routerCfg, exits, tunnel)[loopback] {
+			return fmt.Sprintf("the reverse tunnel %q can take this step, and only a loopback keeps its direct exits shut", tunnel)
+		}
+	}
 	return ""
 }
 
-// outboundUsingClientAddress finds an outbound that sends from, or passes on, the address of the client it serves,
-// which a hop would replace with its own.
-func outboundUsingClientAddress(outbounds []json.RawMessage) (string, bool) {
-	for _, raw := range outbounds {
-		var outbound struct {
-			Tag         string `json:"tag"`
-			Protocol    string `json:"protocol"`
-			SendThrough string `json:"sendThrough"`
-			Settings    struct {
-				ProxyProtocol int            `json:"proxyProtocol"`
-				Headers       map[string]any `json:"headers"`
-			} `json:"settings"`
-			StreamSettings struct {
-				Finalmask struct {
-					TCP []struct {
-						Type string `json:"type"`
-					} `json:"tcp"`
-				} `json:"finalmask"`
-			} `json:"streamSettings"`
+// routedFrom names the outbounds that traffic arriving under an inbound tag can end up in, the loopbacks and dialer
+// proxies on the way included. Rules are tried in order, a loopback's own first, as bridging puts them there.
+func routedFrom(routerCfg json_util.RawMessage, exits []exitOutbound, source string) map[string]bool {
+	var routing struct {
+		Rules     []map[string]any `json:"rules"`
+		Balancers []struct {
+			Tag         string   `json:"tag"`
+			Selector    []string `json:"selector"`
+			FallbackTag string   `json:"fallbackTag"`
+		} `json:"balancers"`
+	}
+	_ = json.Unmarshal(routerCfg, &routing)
+	byTag := make(map[string]*exitOutbound, len(exits))
+	for i := range exits {
+		byTag[exits[i].Tag] = &exits[i]
+	}
+
+	reached, arrived := map[string]bool{}, map[string]bool{}
+	var arrive, enter func(string)
+	enter = func(tag string) {
+		exit := byTag[tag]
+		if tag == "" || exit == nil || reached[tag] {
+			return
 		}
-		// A field of an unexpected type is skipped, and the rest is still read.
-		_ = json.Unmarshal(raw, &outbound)
-		via, _, _ := strings.Cut(outbound.SendThrough, "/")
-		via = strings.TrimSpace(via)
-		proxyMask := false
-		for _, mask := range outbound.StreamSettings.Finalmask.TCP {
-			proxyMask = proxyMask || strings.EqualFold(mask.Type, "proxy-protocol")
+		reached[tag] = true
+		if strings.EqualFold(exit.Protocol, "loopback") {
+			arrive(exit.Settings.InboundTag)
 		}
-		// The HTTP outbound fills {{.Source}} in its headers with the client's address.
-		templated := strings.EqualFold(outbound.Protocol, "http") && strings.Contains(fmt.Sprint(outbound.Settings.Headers), ".Source")
-		if via == "origin" || via == "srcip" || outbound.Settings.ProxyProtocol > 0 || proxyMask || templated {
-			return outbound.Tag, true
+		enter(exit.ProxySettings.Tag)
+		enter(exit.StreamSettings.Sockopt.DialerProxy)
+	}
+	// The core sends what nothing else takes to the first outbound.
+	byDefault := func() {
+		if len(exits) > 0 {
+			enter(exits[0].Tag)
 		}
 	}
-	return "", false
+	arrive = func(source string) {
+		if arrived[source] {
+			return
+		}
+		arrived[source] = true
+		var own, rest []map[string]any
+		for _, rule := range routing.Rules {
+			named := readInboundTags(rule["inboundTag"])
+			switch {
+			case len(named) > 0 && !slices.Contains(named, source):
+			case len(named) > 0 && !slices.ContainsFunc(named, func(tag string) bool { return !strings.HasPrefix(tag, balancerLoopbackPrefix) }):
+				own = append(own, rule)
+			default:
+				rest = append(rest, rule)
+			}
+		}
+		for _, rule := range append(own, rest...) {
+			if tag, _ := rule["outboundTag"].(string); tag != "" {
+				enter(tag)
+			}
+			name, _ := rule["balancerTag"].(string)
+			for _, balancer := range routing.Balancers {
+				if name == "" || balancer.Tag != name {
+					continue
+				}
+				for _, exit := range exits {
+					if slices.ContainsFunc(balancer.Selector, func(prefix string) bool { return strings.HasPrefix(exit.Tag, prefix) }) {
+						enter(exit.Tag)
+					}
+				}
+				if balancer.FallbackTag == "" {
+					byDefault()
+				}
+				enter(balancer.FallbackTag)
+			}
+			if takesEverything(rule) {
+				return
+			}
+		}
+		byDefault()
+	}
+	arrive(source)
+	return reached
+}
+
+// takesEverything reports a rule that asks nothing of a connection beyond the inbound it came from.
+func takesEverything(rule map[string]any) bool {
+	for key := range rule {
+		switch key {
+		case "type", "inboundTag", "outboundTag", "balancerTag", "ruleTag":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // balancerFallbackTags is what each balancer of a config falls back to there.

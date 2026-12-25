@@ -80,6 +80,23 @@ func TestAuthorizationLostCoversWireGuardPeers(t *testing.T) {
 	}
 }
 
+// A refused config must not stop the core only because it takes the panel's own hop away.
+func TestRemovingTheBalancerHopRevokesNothing(t *testing.T) {
+	const tag = "_bl_ee-wp"
+	hop := authHandler(tag, "vless", `{"decryption":"none","clients":[{"id":"`+BalancerHopID(tag)+`"}]}`)
+	client := authHandler("vless", "vless", `{"clients":[{"email":"a@x","id":"11111111-1111-4111-8111-111111111111"}]}`)
+	old := &Config{InboundConfigs: []InboundConfig{client, hop}}
+	process := NewProcess(old)
+	process.SetConfig(old)
+	process.RecordServedInbound(&hop)
+	if lost, outside := process.AuthorizationLoss(&Config{InboundConfigs: []InboundConfig{client}}, false); lost || outside {
+		t.Fatalf("removing the hop was reported as a revocation: %t %t", lost, outside)
+	}
+	if lost, _ := process.AuthorizationLoss(&Config{InboundConfigs: []InboundConfig{hop}}, false); !lost {
+		t.Fatal("a removed client went unnoticed next to the hop")
+	}
+}
+
 func TestAuthorizationLostAcceptsConfirmedRevocations(t *testing.T) {
 	old := &Config{InboundConfigs: []InboundConfig{
 		authHandler("vless", "vless", `{"clients":[{"email":"a@x","id":"11111111-1111-4111-8111-111111111111"}]}`),
