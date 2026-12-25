@@ -54,6 +54,9 @@ func expandSecondFallbacks(cfg *xray.Config, left map[string][]string) []string 
 	}
 	balancers, _ := routing["balancers"].([]any)
 	have := outboundTagSet(cfg.OutboundConfigs)
+	for _, tag := range reverseTunnels(cfg.InboundConfigs) {
+		have[tag] = true
+	}
 	taken := maps.Clone(have)
 	for _, raw := range balancers {
 		if balancer, ok := raw.(map[string]any); ok {
@@ -144,6 +147,9 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 		inboundTags[inbound.Tag] = true
 	}
 	exits := readExits(outbounds)
+	for _, tag := range reverseTunnels(cfg.InboundConfigs) {
+		exits = append(exits, exitOutbound{Tag: tag, tunnel: true})
+	}
 	hops := map[string]bool{}
 	note := ""
 	port := basePort
@@ -192,8 +198,35 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 	return note
 }
 
+// reverseTunnels names the outbounds the core makes itself when a client's reverse tunnel connects, under the tag
+// the client asks for, so no outbound of the config carries them.
+func reverseTunnels(inbounds []xray.InboundConfig) []string {
+	var tags []string
+	for _, inbound := range inbounds {
+		if !strings.EqualFold(inbound.Protocol, "vless") {
+			continue
+		}
+		var settings struct {
+			Clients []struct {
+				Reverse struct {
+					Tag string `json:"tag"`
+				} `json:"reverse"`
+			} `json:"clients"`
+		}
+		_ = json.Unmarshal(inbound.Settings, &settings)
+		for _, client := range settings.Clients {
+			if tag := client.Reverse.Tag; tag != "" && !slices.Contains(tags, tag) {
+				tags = append(tags, tag)
+			}
+		}
+	}
+	return tags
+}
+
 // exitOutbound is what a hop needs to know of an outbound.
 type exitOutbound struct {
+	// tunnel marks a client's reverse tunnel, which hands the client's address to its far end.
+	tunnel      bool
 	Tag         string `json:"tag"`
 	Protocol    string `json:"protocol"`
 	SendThrough string `json:"sendThrough"`
@@ -247,7 +280,13 @@ func (o *exitOutbound) usesClientAddress() bool {
 func whyLoopbackStays(routerCfg json_util.RawMessage, exits []exitOutbound, loopback string) string {
 	behind := routedFrom(routerCfg, exits, loopback)
 	for i := range exits {
-		if behind[exits[i].Tag] && exits[i].usesClientAddress() {
+		if !behind[exits[i].Tag] {
+			continue
+		}
+		if exits[i].tunnel {
+			return fmt.Sprintf("the reverse tunnel %q hands on the client's address, which only a loopback carries", exits[i].Tag)
+		}
+		if exits[i].usesClientAddress() {
 			return fmt.Sprintf("outbound %q uses the client's address, which only a loopback carries", exits[i].Tag)
 		}
 	}

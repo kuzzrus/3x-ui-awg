@@ -422,10 +422,11 @@ Fallback 2.
 
 A step from one balancer to another is a VLESS hop on `127.0.0.1` (ports from 62850
 up, from 62950 up on an agent node), which keeps a user's traffic from being counted
-twice. A hop cannot carry the client's own address, so where a step can lead to an
-outbound that uses it (`sendThrough` set to `origin` or `srcip`, PROXY protocol,
-`{{.Source}}` in an HTTP header), or where the traffic of a reverse tunnel can take it,
-the panel keeps the plain loopback for that step, and its traffic is counted twice.
+twice. A hop cannot carry the client's own address, so the panel keeps the plain
+loopback for a step that can lead to an outbound using that address (`sendThrough` set
+to `origin` or `srcip`, PROXY protocol, `{{.Source}}` in an HTTP header) or into a
+client's reverse tunnel, which hands it on. It also keeps it where traffic arriving from
+a reverse tunnel can take the step. The traffic of such a step is counted twice.
 Behind a hop a direct exit treats the traffic as a VLESS client's and refuses private
 addresses, to AmneziaWG, SOCKS and HTTP clients too.
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -279,6 +280,35 @@ func TestOnlyWhatTheStepCanReachKeepsTheLoopback(t *testing.T) {
 				if got := outboundNamed(t, cfg, "_bl_ee-wp")["protocol"]; got != want {
 					t.Fatalf("%s: the step is a %v, want a %s", name, got, want)
 				}
+			}
+		})
+	}
+}
+
+// The core makes the outbound of a client's reverse tunnel itself, and that tunnel hands the client's address on.
+func TestAClientsReverseTunnelIsAnExit(t *testing.T) {
+	const client = `{"clients":[{"email":"office@x","id":"11111111-1111-4111-8111-111111111111","reverse":{"tag":"office"}}]}`
+	for _, tc := range []struct{ name, first, second string }{
+		{"as the first fallback", "office", "direct"},
+		{"as the second fallback", "direct", "office"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &xray.Config{
+				InboundConfigs:  []xray.InboundConfig{{Tag: "in", Protocol: "vless", Port: 443, Settings: json_util.RawMessage(client)}},
+				OutboundConfigs: json_util.RawMessage(`[{"tag":"direct","protocol":"freedom"},{"tag":"lv_up","protocol":"freedom"}]`),
+				RouterConfig: json_util.RawMessage(`{"rules":[],"balancers":[{"tag":"lv","selector":["lv_up"],` +
+					`"fallbackTag":"` + tc.first + `","fallbackTag2":"` + tc.second + `"}]}`),
+			}
+			if notes := expandSecondFallbacks(cfg, nil); len(notes) > 0 {
+				t.Fatalf("notes: %v", notes)
+			}
+			step := balancerNamed(t, cfg, "_bl_2_lv")
+			if !reflect.DeepEqual(step["selector"], []any{tc.first}) || step["fallbackTag"] != tc.second {
+				t.Fatalf("the second step is %v", step)
+			}
+			note := bridgeBalancerFallbacks(cfg, balancerHopBasePort)
+			if got := outboundNamed(t, cfg, "_bl_2_lv")["protocol"]; got != "loopback" || !strings.Contains(note, `the reverse tunnel "office"`) {
+				t.Fatalf("the step is a %v, told %q", got, note)
 			}
 		})
 	}
