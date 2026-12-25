@@ -285,51 +285,63 @@ func TestOnlyWhatTheStepCanReachKeepsTheLoopback(t *testing.T) {
 }
 
 // The core makes the outbound of a client's reverse tunnel itself, and that tunnel hands the client's address on.
-// A switched-off client's tunnel counts, as switching the client on rebuilds no config.
+// A client is switched on and created through the core's API, so its tunnel counts before it can be seen here.
 func TestAClientsReverseTunnelIsAnExit(t *testing.T) {
 	for _, tc := range []struct {
-		name, first, second string
-		switchedOff         bool
+		name, first, second, host string
+		switchedOff               bool
 	}{
-		{"first fallback", "office", "direct", false},
-		{"first fallback of a switched-off client", "office", "direct", true},
-		{"second fallback of a switched-off client", "direct", "office", true},
+		{"first fallback", "office", "direct", "panel", false},
+		{"first fallback of a switched-off client", "office", "direct", "panel", true},
+		{"second fallback of a switched-off client", "direct", "office", "panel", true},
+		{"first fallback of an agent's client", "office", "direct", "agent", false},
+		{"first fallback of a client still to come", "office", "direct", "", false},
+		{"second fallback of a client still to come", "direct", "office", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupSettingTestDB(t)
 			node := seedAgentRow(t, "agent")
+			t.Cleanup(func() { setAgentConfigProblem(node, "") })
 			addTemplateOutbounds(t, hop("lv_up", nil))
 			useBalancers(t, []any{map[string]any{
 				"tag": "lv", "selector": []any{"lv_up"}, "fallbackTag": tc.first, "fallbackTag2": tc.second,
 			}})
-			seedInboundOn(t, nil, "local-vless", model.VLESS, true, []model.Client{{
-				Email: "office@x", ID: "11111111-1111-1111-1111-111111111111", Enable: true,
-				Reverse: &model.ClientReverse{Tag: "office"},
-			}})
+			if tc.host != "" {
+				var nodeID *int
+				if tc.host == "agent" {
+					nodeID = &node
+				}
+				seedInboundOn(t, nodeID, "reverse-vless", model.VLESS, true, []model.Client{{
+					Email: "office@x", ID: "11111111-1111-1111-1111-111111111111", Enable: true,
+					Reverse: &model.ClientReverse{Tag: "office"},
+				}})
+			}
 			if tc.switchedOff {
 				disableClients(t, "office@x")
 			}
 
-			// The core that hosts the client keeps the tunnel in the chain, behind a loopback.
-			cfg, err := (&XrayService{}).GetXrayConfig()
-			if err != nil {
-				t.Fatal(err)
+			for name, build := range bothCores(node) {
+				cfg, err := build()
+				if err != nil {
+					t.Fatal(err)
+				}
+				step := balancerNamed(t, cfg, "_bl_2_lv")
+				// Only a core that never gets the outbound, as another one has its client, goes without the step.
+				if tc.host != "" && tc.host != name {
+					if got := balancerNamed(t, cfg, "lv")["fallbackTag"]; step != nil || got != "direct" {
+						t.Fatalf("%s: the balancer falls back to %v, with the step %v", name, got, step)
+					}
+					continue
+				}
+				if !reflect.DeepEqual(step["selector"], []any{tc.first}) || step["fallbackTag"] != tc.second {
+					t.Fatalf("%s: the second step is %v", name, step)
+				}
+				if got := outboundNamed(t, cfg, "_bl_2_lv")["protocol"]; got != "loopback" {
+					t.Fatalf("%s: the step is a %v, which loses the client's address", name, got)
+				}
 			}
-			step := balancerNamed(t, cfg, "_bl_2_lv")
-			if !reflect.DeepEqual(step["selector"], []any{tc.first}) || step["fallbackTag"] != tc.second {
-				t.Fatalf("the second step is %v", step)
-			}
-			if got := outboundNamed(t, cfg, "_bl_2_lv")["protocol"]; got != "loopback" {
-				t.Fatalf("the step is a %v, which loses the client's address", got)
-			}
-
-			// Any other core never gets that outbound.
-			cfg, err = (&XrayService{}).GetAgentConfig(node)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if step := balancerNamed(t, cfg, "_bl_2_lv"); step != nil || balancerNamed(t, cfg, "lv")["fallbackTag"] != "direct" {
-				t.Fatalf("the agent has %v and %v", balancerNamed(t, cfg, "lv"), step)
+			if told := strings.Contains(agentConfigProblem(node), "which no outbound or client carries yet"); told != (tc.host == "") {
+				t.Fatalf("the node's row says %q", agentConfigProblem(node))
 			}
 		})
 	}
