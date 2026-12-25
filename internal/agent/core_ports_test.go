@@ -166,6 +166,29 @@ func TestLocalizeChoosesAgainWhenAnInboundComesToUseAPort(t *testing.T) {
 	}
 }
 
+// The api port is picked before the metrics one, and the kernel may hand it the port meant for metrics, about once in
+// 7000 picks. A config that asks for that port by number reproduces this on every run.
+func TestLocalizeKeepsTheAPIPortOffTheMetricsPort(t *testing.T) {
+	for name, remembered := range map[string]bool{"the port the core keeps": true, "the port of the config": false} {
+		t.Run(name, func(t *testing.T) {
+			contested := freePort(t)
+			core, metrics := &Core{}, contested
+			if remembered {
+				core.ports = localPorts{metrics: contested, metricsHost: "127.0.0.1"}
+				metrics = freePort(t)
+			}
+			cfg := preparedConfig(t, contested, metrics)
+			core.localize(cfg)
+			if got := apiPortOf(cfg); got == contested {
+				t.Errorf("the api port is %d, which is the metrics listener's", got)
+			}
+			if got := metricsPort(cfg.Metrics); got != contested && loopbackPortFree(contested) {
+				t.Errorf("metrics port %d, want %d", got, contested)
+			}
+		})
+	}
+}
+
 // Metrics on another address than the loopback is an exposure that the operator asked for.
 func TestLocalizeLeavesAMetricsListenerThatIsNotOnTheLoopback(t *testing.T) {
 	port := freePort(t)
