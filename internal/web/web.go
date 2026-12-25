@@ -681,6 +681,9 @@ func (s *Server) start(restartXray bool, startTgBot bool) (err error) {
 	// NaiveProxy orders its own certificates, which port 80 has to reach as well, under the same switch.
 	(&integration.NaiveProxyService{}).WireCertFirewall()
 
+	// An installed warpwp older than the bundled one is replaced; in the background, as that runs units of its own.
+	go (&integration.WireproxyService{}).RefreshScripts(s.ctx)
+
 	// The kernel forgets the closed ports at a reboot, so put them back (or roll back a change nobody confirmed).
 	service.PortGuard().Restore(context.Background())
 

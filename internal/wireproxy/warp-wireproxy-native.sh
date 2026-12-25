@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.6"
+VERSION="1.2.7"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -41,6 +41,7 @@ PORT_WAIT_TRIES="30"  # 30 x 0.1s = 3s ожидания, пока wireproxy за
 # endpoint'ов и несколько restart wireproxy на ровном месте.
 QUICK_CHECK_RETRIES="2"      # попыток quick_warp_check перед тем как считать WARP мёртвым
 QUICK_CHECK_RETRY_DELAY="2"  # секунд паузы между попытками quick_warp_check
+FINAL_CHECK_ATTEMPTS="3"     # попыток финальной проверки после смены endpoint
 
 WG_DIR="/etc/wireguard"
 WARP_CONF="$WG_DIR/warp.wireproxy.conf"
@@ -419,7 +420,7 @@ install_wireproxy_from_release() {
   arch="$(uname -m)"
   log "Пытаюсь скачать wireproxy из GitHub Releases для архитектуры: $arch"
   metadata="$TMP_DIR/wireproxy-release.json"
-  curl -fsSL --max-time 20 'https://api.github.com/repos/pufferffish/wireproxy/releases/latest' -o "$metadata" || return 1
+  curl -fsSL --max-time 20 'https://api.github.com/repos/windtf/wireproxy/releases/latest' -o "$metadata" || return 1
   url="$(select_wireproxy_release_url "$arch" "$metadata")" || true
   [[ -z "$url" ]] && return 1
   tmp="$TMP_DIR/wireproxy-download"; tmpdir="$TMP_DIR/wireproxy-extract"; mkdir -p "$tmpdir"
@@ -438,7 +439,8 @@ install_wireproxy_from_go() {
   elif command -v yum >/dev/null 2>&1; then yum install -y golang
   elif command -v apk >/dev/null 2>&1; then apk add --no-cache go; fi
   command -v go >/dev/null 2>&1 || { err "Go не установлен, собрать wireproxy не удалось."; exit 1; }
-  GOBIN=/usr/local/bin go install github.com/pufferffish/wireproxy/cmd/wireproxy@latest
+  # Репозиторий переехал: go.mod объявляет новый путь, по старому go install отказывает.
+  GOBIN=/usr/local/bin go install github.com/windtf/wireproxy/cmd/wireproxy@latest
   find_wireproxy_bin >/dev/null 2>&1 || { err "wireproxy не появился после go install."; exit 1; }
 }
 ensure_wireproxy_installed() { find_wireproxy_bin >/dev/null 2>&1 && { ok "wireproxy уже установлен: $(find_wireproxy_bin)"; return 0; }; install_wireproxy_from_release || install_wireproxy_from_go; }
@@ -553,8 +555,12 @@ routing_guard_report() {
 }
 
 cleanup_system_warp_routes() {
+  local report
+  report="$(routing_guard_report 2>&1)"
+  # Без находок молчим: проверка идёт каждые 10 минут.
+  [[ "$report" == *"[ВНИМАНИЕ]"* ]] || return 0
   warn "Автоматическая очистка system WARP отключена: таблица 51820 может принадлежать чужому WireGuard-туннелю. Установка использует только wireproxy SOCKS5 и не меняет ip rule/route."
-  routing_guard_report
+  printf '%s\n' "$report" >&2
 }
 
 validate_account_pair() {
@@ -714,6 +720,10 @@ Endpoint = $endpoint
 PersistentKeepalive = 25
 EOF_WARP
   chmod 600 "$WARP_CONF" || return 1
+  case "$SOCKS_HOST" in
+    127.*|localhost|'[::1]') ;;
+    *) warn "SOCKS5 без пароля будет слушать $SOCKS_HOST:$SOCKS_PORT — закрой порт файрволом от посторонних." ;;
+  esac
   cat > "$PROXY_CONF" <<EOF_PROXY || return 1
 [Interface]
 PrivateKey = $private
@@ -771,7 +781,7 @@ create_service() {
   cat > "$SERVICE_FILE" <<EOF_SERVICE || return 1
 [Unit]
 Description=WireProxy for WARP
-Documentation=https://github.com/pufferffish/wireproxy
+Documentation=https://github.com/windtf/wireproxy
 After=network-online.target
 Wants=network-online.target
 
@@ -785,6 +795,8 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF_SERVICE
+  # umask 077 из init_runtime давал 0600, и systemd ругался на недоступный unit.
+  chmod 0644 "$SERVICE_FILE" || return 1
   systemctl daemon-reload || return 1
   systemctl enable wireproxy >/dev/null 2>&1 || return 1
   ok "wireproxy.service создан."
@@ -806,8 +818,11 @@ socks_port_listening() {
   host="${host#[}"
   host="${host%]}"
   case "$host" in
-    0.0.0.0) host="127.0.0.1" ;;
-    ::) host="::1" ;;
+    0.0.0.0|::)
+      # Wildcard-bind ss показывает как 0.0.0.0, * или [::], а не как loopback.
+      ss -H -lnt 2>/dev/null | awk -v port="$port" '$4 == "0.0.0.0:" port || $4 == "*:" port || $4 == "[::]:" port { found=1 } END { exit !found }'
+      return
+      ;;
   esac
   if [[ "$host" != *:* && "$host" =~ [[:alpha:]] ]]; then
     while IFS= read -r resolved; do
@@ -847,6 +862,15 @@ check_port() {
   fi
   warn "SOCKS5 порт пока не виден. Статус wireproxy:"
   systemctl status wireproxy --no-pager -l | head -80 || true
+  return 1
+}
+# "disable --now" — так администратор (и кнопка «Стоп» в панели) выключает WARP совсем;
+# упавший сервис остаётся enabled, и проверка должна его поднять.
+service_switched_off() {
+  if systemctl is-active --quiet wireproxy 2>/dev/null; then return 1; fi
+  case "$(systemctl is-enabled wireproxy 2>/dev/null || true)" in
+    disabled|masked|masked-runtime) return 0 ;;
+  esac
   return 1
 }
 ensure_wireproxy_ready_for_check() {
@@ -1241,13 +1265,23 @@ select_best_endpoint() {
   esac
 }
 final_check() {
-  local raw http_code
-  if ! raw="$(LC_ALL=C curl -m "$FINAL_TIMEOUT" -sS -x "$(socks_proxy_url)" -w '\n__HTTP_CODE__=%{http_code}\n' "$TEST_URL" 2>/dev/null)"; then
+  local raw="" http_code="" attempt
+  # Первый запрос сразу после restart может не дождаться handshake; одна такая заминка
+  # не должна отменять найденный scan'ом endpoint.
+  for ((attempt = 1; attempt <= FINAL_CHECK_ATTEMPTS; attempt++)); do
+    raw="$(LC_ALL=C curl -m "$FINAL_TIMEOUT" -sS -x "$(socks_proxy_url)" -w '\n__HTTP_CODE__=%{http_code}\n' "$TEST_URL" 2>/dev/null)" || raw=""
+    http_code="$(printf '%s\n' "$raw" | awk -F= '$1=="__HTTP_CODE__"{print $2; exit}')"
+    BEST_TRACE="$(printf '%s\n' "$raw" | grep -E '^(ip|colo|loc|warp)=' || true)"
+    if [[ "$http_code" == "200" ]] && printf '%s\n' "$BEST_TRACE" | grep -q '^warp=on$'; then break; fi
+    if [[ "$attempt" -lt "$FINAL_CHECK_ATTEMPTS" ]]; then
+      warn "Финальная проверка не прошла с попытки $attempt/$FINAL_CHECK_ATTEMPTS, повторяю через ${QUICK_CHECK_RETRY_DELAY}с..."
+      sleep "$QUICK_CHECK_RETRY_DELAY"
+    fi
+  done
+  if [[ -z "$raw" ]]; then
     err "Финальная проверка Cloudflare завершилась ошибкой curl."
     return 1
   fi
-  http_code="$(printf '%s\n' "$raw" | awk -F= '$1=="__HTTP_CODE__"{print $2; exit}')"
-  BEST_TRACE="$(printf '%s\n' "$raw" | grep -E '^(ip|colo|loc|warp)=' || true)"
   echo "$BEST_TRACE"
   if [[ "$http_code" != "200" ]] || ! printf '%s\n' "$BEST_TRACE" | grep -q '^warp=on$'; then
     err "Финальная проверка не получила HTTP 200 с warp=on."
@@ -1277,6 +1311,10 @@ run_check_and_repair() {
   find_wireproxy_bin >/dev/null 2>&1 || { err "wireproxy не найден. Сначала запусти обычную установку без --check."; exit 1; }
   load_socks_bind_from_proxy || exit 1
   cleanup_system_warp_routes || exit 1
+  if service_switched_off; then
+    log "wireproxy.service выключен (systemctl disable): проверка пропущена. Включить: systemctl enable --now wireproxy"
+    exit 0
+  fi
   log "Режим проверки: проверяю текущий WARP без переустановки и без apt update."
   ensure_service_exists || create_service
   ensure_wireproxy_ready_for_check || exit 1
@@ -1287,7 +1325,8 @@ run_check_and_repair() {
     exit 0
   fi
   warn "WARP не отвечает или нет warp=on. Запускаю быстрый перескан endpoint'ов..."
-  backup_existing
+  # Транзакция установки здесь не нужна: scan меняет только Endpoint, а его откатывает
+  # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
   select_best_endpoint
   final_check || exit 1
   commit_scan_transaction
@@ -1295,7 +1334,7 @@ run_check_and_repair() {
   print_result
 }
 
-print_result() { local endpoint_port; endpoint_port="${BEST_ENDPOINT##*:}"; cat <<EOF_RESULT
+print_result() { local endpoint_port xray_host; endpoint_port="${BEST_ENDPOINT##*:}"; xray_host="${SOCKS_HOST#[}"; xray_host="${xray_host%]}"; case "$xray_host" in 0.0.0.0) xray_host="127.0.0.1" ;; ::) xray_host="::1" ;; esac; cat <<EOF_RESULT
 
 ============================================================
 ГОТОВО
@@ -1320,13 +1359,13 @@ $(echo "$BEST_TRACE" | sed 's/^/  /')
 {
   "tag": "WARP-socks5",
   "protocol": "socks",
-  "settings": {"servers": [{"address": "$SOCKS_HOST", "port": $SOCKS_PORT}]}
+  "settings": {"address": "$xray_host", "port": $SOCKS_PORT}
 },
 {
   "tag": "WARP",
   "protocol": "freedom",
   "settings": {"domainStrategy": "UseIPv4"},
-  "proxySettings": {"tag": "WARP-socks5"}
+  "streamSettings": {"sockopt": {"dialerProxy": "WARP-socks5"}}
 }
 
 Важно: в routing указывай "WARP", не "WARP-socks5".

@@ -71,6 +71,9 @@ var (
 	nativeBinPath  = "/usr/local/bin/warp-wireproxy-native.sh"
 )
 
+// systemctlPath is a var so tests can stand in for systemd.
+var systemctlPath = "systemctl"
+
 //go:embed warpwp.sh
 var managerScript []byte
 
@@ -135,28 +138,39 @@ func runLocal(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// Start starts the wireproxy service directly rather than through warpwp --
-// warpwp's own CLI has no "just (re)start the service" action distinct from
-// a full --install, and Stop needs the systemctl-direct symmetry anyway.
+// Start enables the service again and starts it. systemd is asked directly: warpwp's CLI has no "just start" action
+// short of a full install.
 func Start(ctx context.Context) error {
 	if !IsInstalled() {
 		return fmt.Errorf("wireproxy is not installed")
 	}
-	if out, err := exec.CommandContext(ctx, "systemctl", "start", serviceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("systemctl start %s: %w: %s", serviceName, err, bytes.TrimSpace(out))
+	return systemctl(ctx, "enable", "--now", serviceName)
+}
+
+// Stop switches the service off and leaves the installation in place. Disabled, not only stopped: warpwp's scheduled
+// check starts a stopped service again within minutes and skips a disabled one.
+func Stop(ctx context.Context) error {
+	return systemctl(ctx, "disable", "--now", serviceName)
+}
+
+func systemctl(ctx context.Context, args ...string) error {
+	if out, err := exec.CommandContext(ctx, systemctlPath, args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
 	}
 	return nil
 }
 
-// Stop stops the wireproxy service, leaving everything warpwp installed
-// (systemd units, cron/timer, WARP registration) in place so Start can
-// resume quickly -- the same "pause, don't tear down" distinction
-// Uninstall's --remove draws versus a full --purge.
-func Stop(ctx context.Context) error {
-	if out, err := exec.CommandContext(ctx, "systemctl", "stop", serviceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("systemctl stop %s: %w: %s", serviceName, err, bytes.TrimSpace(out))
+// switchedOff is whether the service is stopped and disabled, as Stop leaves it: warpwp's check then does nothing.
+func switchedOff(ctx context.Context) bool {
+	if exec.CommandContext(ctx, systemctlPath, "is-active", "--quiet", serviceName).Run() == nil {
+		return false
 	}
-	return nil
+	state, _ := exec.CommandContext(ctx, systemctlPath, "is-enabled", serviceName).Output()
+	switch strings.TrimSpace(string(state)) {
+	case "disabled", "masked", "masked-runtime":
+		return true
+	}
+	return false
 }
 
 // RepairMode selects how hard Repair looks for a working Cloudflare
@@ -181,6 +195,9 @@ func Repair(ctx context.Context, mode RepairMode) error {
 	if !nativeScriptPlaced() {
 		return fmt.Errorf("%s is not in place: warpwp would replace both scripts with the latest release instead of scanning with the vendored ones -- run Install first", nativeBinPath)
 	}
+	if switchedOff(ctx) {
+		return fmt.Errorf("wireproxy is stopped: start it first")
+	}
 	_, err := run(ctx, "--"+string(mode))
 	return err
 }
@@ -196,7 +213,7 @@ func nativeScriptPlaced() bool {
 // own management (see Status.RoutingGuard.Danger and this package's own doc
 // comment) without touching wireproxy's own SOCKS5 setup -- the UI exposes
 // this specifically so clearing it never requires SSH either. The manager
-// (v1.3.9) only cleans up when told --force and otherwise warns and succeeds.
+// only cleans up when told --force and otherwise warns and succeeds.
 func FixRouting(ctx context.Context) error {
 	_, err := run(ctx, actionFixRouting, "--force")
 	return err

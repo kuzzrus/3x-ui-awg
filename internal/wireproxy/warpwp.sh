@@ -4,7 +4,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.3.9"
+VERSION="1.3.10"
 REPO_SLUG="kuzzrus/WARP_WireProxy_Manager"
 GITHUB_API="https://api.github.com/repos/$REPO_SLUG"
 RELEASE_DOWNLOAD_BASE="https://github.com/$REPO_SLUG/releases/download"
@@ -385,7 +385,11 @@ EOF_TIMER
   ok "Timer включён: warp-wireproxy-check.timer, интервал: ${minutes} минут"; ok "Cron отключён, чтобы не было двойного scheduler."
 }
 remove_timer_check() { need_root; remove_timer_check_quiet; ok "Systemd timer удалён. Cron не тронут."; }
-finish_install_or_update_all() { acquire_admin_lock || return 1; fix_routing --quiet || return 1; "$NATIVE_BIN" || return 1; install_cron_check || return 1; ok "Установка/обновление завершены."; print_memo_short; }
+# Переустановка не должна менять выбранный администратором systemd timer обратно на cron.
+install_scheduler_keeping_choice() {
+  if [[ "$(timer_installed_bool)" == "1" && "$(cron_installed_bool)" != "1" ]]; then install_timer_check "$(get_timer_minutes)"; else install_cron_check; fi
+}
+finish_install_or_update_all() { acquire_admin_lock || return 1; fix_routing --quiet || return 1; "$NATIVE_BIN" || return 1; install_scheduler_keeping_choice || return 1; ok "Установка/обновление завершены."; print_memo_short; }
 install_or_update_all() { local mode="${1:-}"; acquire_admin_lock || return 1; update_local_scripts || return 1; if [[ "$mode" == "--cli" ]]; then restart_updated_manager --install-current; else restart_updated_manager --install-current --menu; fi; }
 scheduler_name() { local cron_active timer_active; cron_active="$(cron_active_bool)"; timer_active="$(timer_active_bool)"; if [[ "$cron_active" == "1" && "$timer_active" == "1" ]]; then echo "both"; elif [[ "$cron_active" == "1" ]]; then echo "cron"; elif [[ "$timer_active" == "1" ]]; then echo "systemd_timer"; else echo "none"; fi; }
 scheduler_status() { echo "scheduler: $(scheduler_name)"; echo "cron installed: $(cron_installed_bool)"; echo "cron daemon: $(cron_daemon_name 2>/dev/null || echo absent)"; echo "cron active: $(cron_active_bool)"; echo "cron schedule: $(cron_schedule)"; echo "timer installed: $(timer_installed_bool)"; echo "timer active: $(timer_active_bool)"; echo "timer enabled: $(timer_enabled_bool)"; echo "timer interval minutes: $(get_timer_minutes)"; if [[ -f "$CRON_FILE" ]]; then echo; cat "$CRON_FILE"; fi; if [[ -f "$TIMER_FILE" ]]; then echo; cat "$TIMER_FILE"; fi; return 0; }
@@ -429,7 +433,10 @@ fix_routing() {
   local quiet="${1:-}" force="${2:-}"
   if [[ "$quiet" == "--force" ]]; then force="--force"; quiet=""; fi
   if [[ "$force" != "--force" ]]; then
-    warn "Автоматическая очистка маршрутов отключена: таблица 51820 может принадлежать чужому WireGuard-туннелю. Для явного удаления только системного WARP используй: warpwp --fix-routing --force"
+    # --quiet зовут каждый scan и установка: там предупреждаем только если есть о чём.
+    if [[ "$quiet" != "--quiet" ]] || routing_danger_bool; then
+      warn "Автоматическая очистка маршрутов отключена: таблица 51820 может принадлежать чужому WireGuard-туннелю. Для явного удаления только системного WARP используй: warpwp --fix-routing --force"
+    fi
     [[ "$quiet" == "--quiet" ]] || routing_guard_status
     return 0
   fi
@@ -703,13 +710,13 @@ print_xray() {
 {
   "tag": "WARP-socks5",
   "protocol": "socks",
-  "settings": {"servers": [{"address": "$socks_host", "port": $socks_port}]}
+  "settings": {"address": "$socks_host", "port": $socks_port}
 },
 {
   "tag": "WARP",
   "protocol": "freedom",
   "settings": {"domainStrategy": "UseIPv4"},
-  "proxySettings": {"tag": "WARP-socks5"}
+  "streamSettings": {"sockopt": {"dialerProxy": "WARP-socks5"}}
 }
 EOF_XRAY
 }
@@ -741,6 +748,16 @@ EOF_CMDS
 }
 print_memo_short() { local ep socks_host socks_port; ep="$(current_endpoint)"; socks_host="$(current_socks_host)"; socks_port="$(current_socks_port)"; [[ -z "$ep" ]] && ep="ещё не установлен"; echo "SOCKS5: socks5://$socks_host:$socks_port"; echo "Endpoint: $ep"; echo "Scheduler: warpwp --scheduler-status"; echo "Routing guard: warpwp --fix-routing"; }
 print_memo_full() { print_xray; echo; print_zapret; echo; print_commands; }
+# Ошибка пункта меню не должна закрывать менеджер. Отдельный subshell вне условия
+# сохраняет внутри действия set -e, чего не даёт "действие || true".
+menu_action() {
+  local rc
+  set +e
+  ( set -e; "$@" )
+  rc=$?
+  set -e
+  [[ "$rc" -eq 0 ]] || err "Действие завершилось с ошибкой (код $rc)."
+}
 menu() { while true; do clear || true; echo "WARP + wireproxy manager v$VERSION"; print_memo_short; cat <<EOF_MENU
 1) Установить / обновить WARP + wireproxy + cron
 2) Проверить состояние
@@ -764,7 +781,8 @@ menu() { while true; do clear || true; echo "WARP + wireproxy manager v$VERSION"
 20) Fix routing / убрать системный WARP full-tunnel
 0) Выход
 EOF_MENU
-read -rp "Выбери пункт: " choice; case "$choice" in 1) install_or_update_all; pause ;; 2) status; pause ;; 3) repair_endpoint; pause ;; 4) update_local_scripts; restart_updated_manager ;; 5) remove_safe; pause ;; 6) show_logs; pause ;; 7) print_commands; pause ;; 8) print_memo_full; pause ;; 9) doctor; pause ;; 10) purge_all; pause ;; 11) install_cron_check; pause ;; 12) print_xray; pause ;; 13) quick_scan; pause ;; 14) deep_scan; pause ;; 15) status_json; pause ;; 16) install_timer_check; pause ;; 17) timer_status; pause ;; 18) remove_timer_check; pause ;; 19) scheduler_status; pause ;; 20) fix_routing --force; pause ;; 0) exit 0 ;; *) echo "Неверный пункт"; sleep 1 ;; esac; done; }
+# 1 и 4 заменяют процесс менеджера через exec, поэтому идут без subshell.
+read -rp "Выбери пункт: " choice; case "$choice" in 1) install_or_update_all || err "Установка/обновление не выполнены."; pause ;; 2) menu_action status; pause ;; 3) menu_action repair_endpoint; pause ;; 4) if update_local_scripts; then restart_updated_manager; else pause; fi ;; 5) menu_action remove_safe; pause ;; 6) menu_action show_logs; pause ;; 7) menu_action print_commands; pause ;; 8) menu_action print_memo_full; pause ;; 9) menu_action doctor; pause ;; 10) menu_action purge_all; pause ;; 11) menu_action install_cron_check; pause ;; 12) menu_action print_xray; pause ;; 13) menu_action quick_scan; pause ;; 14) menu_action deep_scan; pause ;; 15) menu_action status_json; pause ;; 16) menu_action install_timer_check; pause ;; 17) menu_action timer_status; pause ;; 18) menu_action remove_timer_check; pause ;; 19) menu_action scheduler_status; pause ;; 20) menu_action fix_routing --force; pause ;; 0) exit 0 ;; *) echo "Неверный пункт"; sleep 1 ;; esac; done; }
 
 main() {
   case "${1:-}" in
