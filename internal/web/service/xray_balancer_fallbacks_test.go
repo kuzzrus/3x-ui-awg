@@ -364,6 +364,64 @@ func TestAClientsReverseTunnelIsAnExit(t *testing.T) {
 	}
 }
 
+// A tunnel client is created through the core's API, which rebuilds nothing, so the panel has to notice the tunnel
+// and restart the core where its balancers would do something else with it.
+func TestAReverseTunnelThatChangesTheBalancersAsksForARestart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		outbounds []map[string]any
+		balancers []any
+		rules     []any
+	}{
+		{"a fallback", []map[string]any{hop("lv_up", nil)}, []any{
+			map[string]any{"tag": "lv", "selector": []any{"lv_up"}, "fallbackTag": "office", "fallbackTag2": "direct"},
+		}, nil},
+		{"the second balancer of a chain", []map[string]any{
+			hop("lv_up", nil), {"tag": "_bl_rv", "protocol": "loopback", "settings": map[string]any{"inboundTag": "_bl_rv"}},
+		}, []any{
+			map[string]any{"tag": "lv", "selector": []any{"lv_up"}, "fallbackTag": "_bl_rv"},
+			map[string]any{"tag": "rv", "selector": []any{"office"}},
+		}, []any{map[string]any{"type": "field", "inboundTag": []any{"_bl_rv"}, "balancerTag": "rv"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupSettingTestDB(t)
+			givenReverseTunnels.Store(nil)
+			t.Cleanup(func() { givenReverseTunnels.Store(nil) })
+			addTemplateOutbounds(t, tc.outbounds...)
+			useBalancers(t, tc.balancers, tc.rules...)
+			svc := &XrayService{}
+			// start stands in for a restart: the core is given a config, and the panel records its tunnels.
+			start := func() *xray.Config {
+				t.Helper()
+				cfg, err := svc.GetXrayConfig()
+				if err != nil {
+					t.Fatal(err)
+				}
+				givenReverseTunnels.Store(&cfg.ReverseTunnels)
+				return cfg
+			}
+			tunnel := func(tag string) {
+				seedInboundOn(t, nil, tag+"-vless", model.VLESS, true, []model.Client{{
+					Email: tag + "@x", ID: uuid.NewString(), Enable: true, Reverse: &model.ClientReverse{Tag: tag},
+				}})
+			}
+
+			running := start()
+			tunnel("spare")
+			if svc.reverseTunnelsChangeBalancing(running) {
+				t.Fatal("a tunnel that no balancer uses asks for a restart")
+			}
+			tunnel("office")
+			if !svc.reverseTunnelsChangeBalancing(running) {
+				t.Fatal("a tunnel that a balancer uses asks for no restart")
+			}
+			if running = start(); svc.reverseTunnelsChangeBalancing(running) {
+				t.Fatal("the restarted core is asked to restart again")
+			}
+		})
+	}
+}
+
 func TestCheckXrayConfigRefusesASecondFallbackThatCannotWork(t *testing.T) {
 	setupSettingTestDB(t)
 	for _, tc := range []struct {

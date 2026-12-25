@@ -6,9 +6,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
@@ -229,6 +231,67 @@ func (s *XrayService) reverseTunnels(db *gorm.DB, inbounds []*model.Inbound) ([]
 		}
 	}
 	return tags, nil
+}
+
+// givenReverseTunnels are the reverse tunnels of the config the panel's core was last given.
+var givenReverseTunnels atomic.Pointer[[]string]
+
+// RefreshReverseTunnels asks for a restart when a tunnel the running core lacks would change what its balancers do:
+// a client is created or attached through the core's API, which rebuilds nothing.
+func (s *XrayService) RefreshReverseTunnels() {
+	process := currentXrayProcess()
+	if isManuallyStopped.Load() || process == nil || !process.IsRunning() {
+		return
+	}
+	if s.reverseTunnelsChangeBalancing(process.GetConfig()) {
+		s.SetToNeedRestart()
+	}
+}
+
+// reverseTunnelsChangeBalancing builds the config anew when the panel has a tunnel that the running one lacks, and
+// reports whether the balancers would then do something else; if not, the tunnel is taken as known.
+func (s *XrayService) reverseTunnelsChangeBalancing(running *xray.Config) bool {
+	var routing struct {
+		Balancers []json.RawMessage `json:"balancers"`
+	}
+	if running == nil || json.Unmarshal(running.RouterConfig, &routing) != nil || len(routing.Balancers) == 0 {
+		return false
+	}
+	var local []*model.Inbound
+	if err := database.GetDB().Select("id", "protocol").Where("node_id IS NULL").Find(&local).Error; err != nil {
+		return false
+	}
+	tunnels, err := s.reverseTunnels(database.GetDB(), local)
+	given := givenReverseTunnels.Load()
+	unknown := func(tag string) bool { return given == nil || !slices.Contains(*given, tag) }
+	if err != nil || !slices.ContainsFunc(tunnels, unknown) {
+		return false
+	}
+	built, err := s.GetRedactedXrayConfig()
+	if err != nil {
+		return false
+	}
+	if balancing(built) != balancing(running) {
+		return true
+	}
+	givenReverseTunnels.CompareAndSwap(given, &tunnels)
+	return false
+}
+
+// balancing is what the balancers of a config do: its routing, and whether each step between them is a loopback.
+func balancing(cfg *xray.Config) string {
+	var outbounds []struct {
+		Tag      string `json:"tag"`
+		Protocol string `json:"protocol"`
+	}
+	_ = json.Unmarshal(cfg.OutboundConfigs, &outbounds)
+	does := string(cfg.RouterConfig)
+	for _, outbound := range outbounds {
+		if strings.HasPrefix(outbound.Tag, balancerLoopbackPrefix) {
+			does += "\n" + outbound.Tag + " " + outbound.Protocol
+		}
+	}
+	return does
 }
 
 // exitOutbound is what a hop needs to know of an outbound.

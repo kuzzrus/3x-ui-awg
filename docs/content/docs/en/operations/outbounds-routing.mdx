@@ -420,9 +420,10 @@ the start of its tag, so no other outbound tag should start with it. Right after
 start, before the first health checks come back, connections may leave through
 Fallback 2.
 
-A fallback can also be a client's reverse tunnel. If you delete such a client and
-create it again, or attach it to an inbound on the panel's own server, restart
-Xray: until then the panel's core may be routed as if it did not have the tunnel.
+A fallback can also be a client's reverse tunnel. When such a client is created, or
+attached to an inbound on the panel's own server, and the balancers would then route
+differently, the panel restarts Xray within half a minute, which drops open
+connections.
 
 A step from one balancer to another is a VLESS hop on `127.0.0.1` (ports from 62850
 up, from 62950 up on an agent node), which keeps a user's traffic from being counted

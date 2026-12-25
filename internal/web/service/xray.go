@@ -1044,6 +1044,7 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	if err != nil {
 		return nil, "", err
 	}
+	xrayConfig.ReverseTunnels = tunnels
 	secondFallbackNotes := expandSecondFallbacks(xrayConfig, left, tunnels)
 	nodeOutbounds := s.expandNodeBalancers(xrayConfig)
 	for _, note := range append(secondFallbackNotes, repairLeftOut(xrayConfig, left)...) {
@@ -2616,9 +2617,10 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			builtOpenVPN = xrayConfig.OpenVPN
 		}
 	}
-	recordNodeOutbounds := func() {
+	recordGiven := func() {
 		if built {
 			givenNodeOutbounds.Store(nodeOutbounds)
+			givenReverseTunnels.Store(&xrayConfig.ReverseTunnels)
 		}
 	}
 	if err != nil {
@@ -2749,7 +2751,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 			return ErrXrayNotRunning
 		}
 		logger.Debug("It does not need to restart Xray")
-		recordNodeOutbounds()
+		recordGiven()
 		panelOpenVPN.Apply(xrayConfig.OpenVPN)
 		// Matching snapshots refute a stale-config report either way; the
 		// repair below then confirms or re-registers the TUIC cause.
@@ -2826,7 +2828,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 					return ErrXrayNotRunning
 				}
 				event.Event = "hot_applied"
-				recordNodeOutbounds()
+				recordGiven()
 				return nil
 			}
 			event.Reason = string(outcome)
@@ -2942,7 +2944,7 @@ func (s *XrayService) restartXrayFromLockedWithStopSeq(isForce bool, origin, tri
 		}
 		return err
 	}
-	recordNodeOutbounds()
+	recordGiven()
 	// A client added to the replaced core after this config was built is missing from the new one.
 	if curEpoch, _ := xrayState.currentBuildState(); curEpoch != buildEpoch || previous.ServedAdds() != addsBeforeBuild {
 		s.SetToNeedReconcile()
