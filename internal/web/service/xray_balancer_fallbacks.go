@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"gorm.io/gorm"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -47,14 +50,14 @@ func checkBalancerSecondFallbacks(routerCfg json_util.RawMessage) error {
 
 // expandSecondFallbacks writes what the core can run for a second fallback: a balancer over the first fallback alone
 // that falls back to the second, reached from the main one through a loopback. It returns what it had to give up.
-func expandSecondFallbacks(cfg *xray.Config, left map[string][]string) []string {
+func expandSecondFallbacks(cfg *xray.Config, left map[string][]string, tunnels []string) []string {
 	var routing map[string]any
 	if len(cfg.RouterConfig) == 0 || json.Unmarshal(cfg.RouterConfig, &routing) != nil {
 		return nil
 	}
 	balancers, _ := routing["balancers"].([]any)
 	have := outboundTagSet(cfg.OutboundConfigs)
-	for _, tag := range reverseTunnels(cfg.InboundConfigs) {
+	for _, tag := range tunnels {
 		have[tag] = true
 	}
 	taken := maps.Clone(have)
@@ -135,7 +138,7 @@ func expandSecondFallbacks(cfg *xray.Config, left map[string][]string) []string 
 
 // bridgeBalancerFallbacks replaces the loopbacks from one balancer to another with VLESS hops on this host, as the
 // core counts a user's traffic once more each time a loopback dispatches it anew. It returns why it left one.
-func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
+func bridgeBalancerFallbacks(cfg *xray.Config, basePort int, tunnels []string) string {
 	var outbounds []json.RawMessage
 	if len(cfg.OutboundConfigs) == 0 || json.Unmarshal(cfg.OutboundConfigs, &outbounds) != nil {
 		return ""
@@ -147,7 +150,7 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 		inboundTags[inbound.Tag] = true
 	}
 	exits := readExits(outbounds)
-	for _, tag := range reverseTunnels(cfg.InboundConfigs) {
+	for _, tag := range tunnels {
 		exits = append(exits, exitOutbound{Tag: tag, tunnel: true})
 	}
 	hops := map[string]bool{}
@@ -198,29 +201,34 @@ func bridgeBalancerFallbacks(cfg *xray.Config, basePort int) string {
 	return note
 }
 
-// reverseTunnels names the outbounds the core makes itself when a client's reverse tunnel connects, under the tag
-// the client asks for, so no outbound of the config carries them.
-func reverseTunnels(inbounds []xray.InboundConfig) []string {
-	var tags []string
+// reverseTunnels names the outbounds a core makes itself for the reverse tunnels of its clients. Switched-off ones
+// count too: switching one on goes through the core's API and rebuilds no config.
+func (s *XrayService) reverseTunnels(db *gorm.DB, inbounds []*model.Inbound) ([]string, error) {
+	var ids []int
 	for _, inbound := range inbounds {
-		if !strings.EqualFold(inbound.Protocol, "vless") {
-			continue
-		}
-		var settings struct {
-			Clients []struct {
-				Reverse struct {
-					Tag string `json:"tag"`
-				} `json:"reverse"`
-			} `json:"clients"`
-		}
-		_ = json.Unmarshal(inbound.Settings, &settings)
-		for _, client := range settings.Clients {
-			if tag := client.Reverse.Tag; tag != "" && !slices.Contains(tags, tag) {
-				tags = append(tags, tag)
-			}
+		if inbound.Protocol == model.VLESS {
+			ids = append(ids, inbound.Id)
 		}
 	}
-	return tags
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var stored []string
+	if err := db.Model(&model.ClientRecord{}).
+		Joins("JOIN client_inbounds ON client_inbounds.client_id = clients.id").
+		Where("client_inbounds.inbound_id IN ? AND clients.reverse <> ?", ids, "").
+		Order("clients.id ASC").
+		Pluck("clients.reverse", &stored).Error; err != nil {
+		return nil, err
+	}
+	var tags []string
+	for _, raw := range stored {
+		var reverse model.ClientReverse
+		if json.Unmarshal([]byte(raw), &reverse) == nil && reverse.Tag != "" && !slices.Contains(tags, reverse.Tag) {
+			tags = append(tags, reverse.Tag)
+		}
+	}
+	return tags, nil
 }
 
 // exitOutbound is what a hop needs to know of an outbound.

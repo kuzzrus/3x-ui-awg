@@ -1039,7 +1039,12 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	if err := transformAmneziaWGOutbounds(xrayConfig); err != nil {
 		return nil, "", err
 	}
-	secondFallbackNotes := expandSecondFallbacks(xrayConfig, left)
+	local := slices.DeleteFunc(slices.Clone(inbounds), func(in *model.Inbound) bool { return in.NodeID != nil })
+	tunnels, err := s.reverseTunnels(db, local)
+	if err != nil {
+		return nil, "", err
+	}
+	secondFallbackNotes := expandSecondFallbacks(xrayConfig, left, tunnels)
 	nodeOutbounds := s.expandNodeBalancers(xrayConfig)
 	for _, note := range append(secondFallbackNotes, repairLeftOut(xrayConfig, left)...) {
 		logger.Warning("panel's own core:", note)
@@ -1157,7 +1162,7 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
 	// Last, so no rule added above stands before the rules of the hops and no port above is taken by one.
-	if note := bridgeBalancerFallbacks(xrayConfig, balancerHopBasePort); note != "" {
+	if note := bridgeBalancerFallbacks(xrayConfig, balancerHopBasePort, tunnels); note != "" {
 		logger.Warning("panel's own core:", note)
 	}
 	if excludedClients > 0 {
