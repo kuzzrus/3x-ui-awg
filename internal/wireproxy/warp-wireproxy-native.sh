@@ -1343,6 +1343,8 @@ choose_family() {
   local pinned="0"
   grep -qi '^[[:space:]]*Address[[:space:]]*=.*:' "$PROXY_CONF" || return 0
   if grep -qxF "$PIN_COMMENT" "$PROXY_CONF"; then
+    # Час после правки конфига на IPv6 не возвращаемся: мигающий IPv6 перезапускал бы прокси каждый раз.
+    [[ -z "$(find "$PROXY_CONF" -mmin -60)" ]] || return 0
     pinned="1"
   elif grep -qi '^\[Resolve\]' "$PROXY_CONF"; then
     return 0  # раздел пользователя
@@ -1358,6 +1360,16 @@ choose_family() {
     pin_names_to_ipv4 "$PROXY_CONF" || return 1
     warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
   fi
+  restart_wireproxy
+}
+
+# Сайт по имени не открылся, а имена шли по IPv6: прежде чем менять endpoint, пробуем IPv4.
+fall_back_to_ipv4() {
+  ! grep -q '^warp=on$' <<< "$BEST_TRACE" || return 1  # ответ был: не прошла policy, а не IPv6
+  grep -qi '^[[:space:]]*Address[[:space:]]*=.*:' "$PROXY_CONF" || return 1
+  grep -qi '^\[Resolve\]' "$PROXY_CONF" && return 1  # уже IPv4 или раздел пользователя
+  pin_names_to_ipv4 "$PROXY_CONF" || return 1
+  warn "Сайты по IPv6 через WARP не открываются: перевожу имена на IPv4."
   restart_wireproxy
 }
 
@@ -1395,7 +1407,7 @@ run_check_and_repair() {
   # Сбой здесь не отменяет проверку: чинить endpoint всё равно нужно.
   merge_address_lines || warn "Объединить строки Address не удалось, проверяю как есть."
   choose_family || warn "Выбрать IPv6 или IPv4 не удалось, проверяю как есть."
-  if quick_warp_check; then
+  if quick_warp_check || { fall_back_to_ipv4 && quick_warp_check; }; then
     ok "WARP живой, endpoint менять не нужно."
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
     # Только сообщаем: перескан судит по имени, и из-за 1.1.1.1 он перезапускал бы прокси каждый раз.
@@ -1408,7 +1420,7 @@ run_check_and_repair() {
   # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
   select_best_endpoint
   choose_family ipv4-ok || exit 1
-  final_check || exit 1
+  final_check || { fall_back_to_ipv4 && final_check; } || exit 1
   commit_scan_transaction
   echo; ok "Endpoint был автоматически заменён на рабочий: $BEST_ENDPOINT"
   print_result
@@ -1504,7 +1516,7 @@ main() {
   check_port || exit 1
   select_best_endpoint
   choose_family ipv4-ok || exit 1
-  final_check || exit 1
+  final_check || { fall_back_to_ipv4 && final_check; } || exit 1
   commit_scan_transaction
   commit_install_transaction
   routing_guard_report
