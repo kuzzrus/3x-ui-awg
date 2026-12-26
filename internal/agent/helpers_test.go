@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"net"
+	"sync"
 	"testing"
 )
 
@@ -12,14 +13,35 @@ const (
 	markerNoAPI     = "NO_API"
 )
 
+// picked holds the ports of the running tests: the kernel gives one out twice about once in 7000 picks.
+var picked sync.Map
+
+// pickPort is a port that nothing holds at host now, and that no running test has been given already.
+func pickPort(t *testing.T, host string) (int, error) {
+	t.Helper()
+	for {
+		l, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			return 0, err
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		if _, had := picked.LoadOrStore(port, true); !had {
+			t.Cleanup(func() { picked.Delete(port) })
+			return port, nil
+		}
+	}
+}
+
+// freePort was free on the IPv4 loopback just now. Other test binaries run beside this one and may take it at any
+// moment, so a test that wants the code to keep it asks for that only while nothing holds it.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := pickPort(t, "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	return port
 }
 
 // testConfig is a config the agent accepts. mark lands in the env section, which a
