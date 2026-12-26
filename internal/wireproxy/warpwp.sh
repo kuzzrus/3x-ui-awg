@@ -293,6 +293,7 @@ install_cron_check() {
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# warpwp: расписание задано, --check его больше не меняет
 $DEFAULT_SCHEDULE root $check_cmd >> $LOG_FILE 2>&1
 EOF_CRON
   chmod 0644 "$cron_tmp"
@@ -540,12 +541,16 @@ run_scan() {
   ensure_flock
   if command -v flock >/dev/null 2>&1; then
     exec {scan_lock_fd}>"$LOCK_FILE"
-    if flock -n -E 75 "$scan_lock_fd"; then
-      :
-    else
-      rc=$?
-      warn "Другая проверка уже выполняется (lock: $LOCK_FILE)."
-      return "$rc"
+    if ! flock -n -E 75 "$scan_lock_fd"; then
+      # Плановая проверка идёт каждые 2 минуты и при сбое занимает до минуты: ждём, а не отказываем.
+      log "Идёт другая проверка WARP, жду её окончания..."
+      if flock -w 120 -E 75 "$scan_lock_fd"; then
+        :
+      else
+        rc=$?
+        warn "Другая проверка уже выполняется (lock: $LOCK_FILE)."
+        return "$rc"
+      fi
     fi
   fi
   fix_routing --quiet
@@ -575,11 +580,11 @@ acquire_maintenance_locks() {
   ensure_flock
   command -v flock >/dev/null 2>&1 || { err "flock required for safe removal."; return 1; }
   exec {CHECK_LOCK_FD}>"$LOCK_FILE"
-  if flock -w 15 -E 75 "$CHECK_LOCK_FD"; then :; else
+  if flock -w 120 -E 75 "$CHECK_LOCK_FD"; then :; else
     rc=$?; err "Проверка WARP ещё выполняется. Удаление отменено; повтори через несколько секунд."; return "$rc"
   fi
   exec {NATIVE_LOCK_FD}>"$NATIVE_LOCK_FILE"
-  if flock -w 15 -E 75 "$NATIVE_LOCK_FD"; then :; else
+  if flock -w 120 -E 75 "$NATIVE_LOCK_FD"; then :; else
     rc=$?; flock -u "$CHECK_LOCK_FD" || true; exec {CHECK_LOCK_FD}>&-; err "Native-скрипт ещё выполняется. Удаление отменено; повтори позже."; return "$rc"
   fi
 }

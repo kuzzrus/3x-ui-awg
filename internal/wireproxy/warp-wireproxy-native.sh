@@ -33,13 +33,14 @@ POLICY_MODE="${WARPWP_POLICY_MODE:-prefer}"
 # даже когда рабочий нашёлся на первой.
 ENOUGH_GOOD="3"
 # Кандидаты проверяются параллельно, каждый в своём wireproxy, и берётся лучший, а не первый
-# рабочий. Первые RACE_FIRST проверяются все, дальше — пока не наберётся ENOUGH_GOOD.
+# рабочий. Первые две волны (не больше RACE_FIRST) проверяются все, дальше — до ENOUGH_GOOD.
 RACE_JOBS="8"          # сколько кандидатов проверяется одновременно
 RACE_FIRST="16"
 RACE_RANDOM="6"        # случайных кандидатов среди первых: так находится адрес лучше кэшированных
 RACE_JOB_KB="49152"    # запас памяти на один пробный wireproxy
 MEMINFO_FILE="/proc/meminfo"
 CRON_FILE="${WARPWP_CRON_FILE:-/etc/cron.d/warp-wireproxy-check}"
+CRON_MARKER="# warpwp: расписание задано, --check его больше не меняет"
 PROBE_TIMEOUT="8"     # curl-таймаут при переборе кандидатов
 FINAL_TIMEOUT="15"    # curl-таймаут финальной проверки
 PORT_WAIT_TRIES="30"  # 30 x 0.1s = 3s ожидания, пока wireproxy займёт порт
@@ -118,7 +119,8 @@ usage() {
   --host <хост>             Bind-адрес SOCKS5. По умолчанию: 127.0.0.1
   --scan-count <число>      Сколько случайных endpoint'ов проверить. По умолчанию: 50
   --enough-good <число>     Сколько рабочих endpoint'ов набрать, чтобы прекратить
-                            перебор и выбрать лучший из них. По умолчанию: 3
+                            перебор (две первые волны проверяются целиком).
+                            По умолчанию: 3
   --scanner <режим>         native, warpscout или auto. По умолчанию: native
   --warpscout-bin <путь>    Путь к бинарнику WARPSCOUT. По умолчанию: warpscout
   --warpscout-jobs <число>  Параллельные туннели WARPSCOUT. По умолчанию: 6
@@ -348,8 +350,11 @@ acquire_internal_lock() {
   mkdir -p "$(dirname "$INTERNAL_LOCK_FILE")"
   exec 9>"$INTERNAL_LOCK_FILE"
   if ! flock -n 9; then
-    err "Другая установка или проверка WARP уже выполняется."
-    return 75
+    log "Другая установка или проверка WARP ещё идёт, жду до двух минут..."
+    if ! flock -w 120 9; then
+      err "Другая установка или проверка WARP уже выполняется."
+      return 75
+    fi
   fi
   INTERNAL_LOCK_HELD="1"
 }
@@ -569,7 +574,7 @@ routing_guard_report() {
 cleanup_system_warp_routes() {
   local report
   report="$(routing_guard_report 2>&1)"
-  # Без находок молчим: проверка идёт каждые 10 минут.
+  # Без находок молчим: проверка идёт каждые 2 минуты.
   [[ "$report" == *"[ВНИМАНИЕ]"* ]] || return 0
   warn "Автоматическая очистка system WARP отключена: таблица 51820 может принадлежать чужому WireGuard-туннелю. Установка использует только wireproxy SOCKS5 и не меняет ip rule/route."
   printf '%s\n' "$report" >&2
@@ -1192,11 +1197,18 @@ stop_race() {
   done
 }
 
+# Рабочие строки по порядку: меньше потерь, затем адрес $2, затем быстрее.
+rank_results() {
+  awk -F'\t' -v keep="$2" '$2=="OK"{print ($1==keep ? 0 : 1) "\t" $0}' "$1" | LC_ALL=C sort -t $'\t' -k9,9n -k1,1n -k4,4n | cut -f2-
+}
+
 pick_best_line() {
-  local result_file="$1" best_line
-  best_line="$(awk -F'\t' '$2=="OK" && $10=="MATCH"{print $0}' "$result_file" | LC_ALL=C sort -t $'\t' -k8,8n -k3,3n | head -n1 || true)"
+  local result_file="$1" best_line keep=""
+  # При починке текущий адрес побеждает равных по потерям: переход на чуть более быстрый оборвал бы соединения.
+  [[ "$CHECK_ONLY" != "1" ]] || keep="$(get_current_endpoint || true)"
+  best_line="$(rank_results "$result_file" "$keep" | awk -F'\t' '$10=="MATCH"' | head -n1 || true)"
   if [[ -z "$best_line" && "$POLICY_MODE" == "prefer" ]]; then
-    best_line="$(awk -F'\t' '$2=="OK"{print $0}' "$result_file" | LC_ALL=C sort -t $'\t' -k8,8n -k3,3n | head -n1 || true)"
+    best_line="$(rank_results "$result_file" "$keep" | head -n1 || true)"
   fi
   printf '%s' "$best_line"
 }
@@ -1227,14 +1239,18 @@ select_best_endpoint_native() {
   CURRENT_SCANNER="native"
   generate_endpoint_candidates
   : > "$RESULT_FILE"
-  local ep best_line total slot result good_count=0 tested=0
+  local ep best_line total slot result first keep="" good_count=0 tested=0
   local -a candidates=() ports=() wave=()
+  [[ "$CHECK_ONLY" != "1" ]] || keep="$(get_current_endpoint || true)"
   # Пробы идут через свои инстансы wireproxy: боевой $PROXY_CONF перебор не трогает,
   # его меняет только apply_best_line в конце, на уже выбранного победителя.
   mapfile -t candidates < "$CANDIDATES_FILE"
   total="${#candidates[@]}"
   mapfile -t ports < <(pick_scan_socks_ports "$(race_jobs)")
   [[ "${#ports[@]}" -gt 0 ]] || { err "Не нашёл свободных локальных портов для пробных инстансов wireproxy."; exit 1; }
+  # На малой памяти волны короткие: две волны вместо RACE_FIRST, иначе перебор тянулся бы дольше.
+  first=$((${#ports[@]} * 2))
+  ((first < RACE_FIRST)) || first="$RACE_FIRST"
   while [[ "$tested" -lt "$total" ]]; do
     wave=("${candidates[@]:tested:${#ports[@]}}")
     log "Проверяю одновременно: ${wave[*]}"
@@ -1254,7 +1270,9 @@ select_best_endpoint_native() {
       rm -rf -- "${TMP_DIR:?}/race/$slot"
     done
     tested=$((tested + ${#wave[@]}))
-    if [[ "$tested" -ge "$RACE_FIRST" && "$good_count" -ge "$ENOUGH_GOOD" ]]; then break; fi
+    # Текущий адрес, ответивший без потерь, уже никто не обойдёт (см. pick_best_line).
+    if [[ -n "$keep" ]] && awk -F'\t' -v ep="$keep" '$1==ep && $2=="OK" && $8==0 && $10=="MATCH"{found=1} END{exit !found}' "$RESULT_FILE"; then break; fi
+    if [[ "$tested" -ge "$first" && "$good_count" -ge "$ENOUGH_GOOD" ]]; then break; fi
   done
   if [[ "$tested" -lt "$total" ]]; then log "Проверено кандидатов: $tested из $total (ранняя остановка)."; fi
   # Не ответил никто — значит, скорее всего, нет сети у самого сервера: все адреса разом в плохие
@@ -1461,7 +1479,8 @@ choose_family() {
     unpin_names || return 1
     log "IPv6 через WARP отвечает: сайты с IPv6 идут по нему."
   else
-    [[ "$pinned" == "0" ]] || return 0
+    # Следующая проба IPv6 тоже через час: неудачная длится до 28 секунд и держала бы lock на каждой проверке.
+    [[ "$pinned" == "0" ]] || { touch "$PROXY_CONF"; return 0; }
     pin_names_to_ipv4 "$PROXY_CONF" || return 1
     warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
   fi
@@ -1497,12 +1516,14 @@ merge_address_lines() {
 }
 
 # Версии до 1.2.10 ставили проверку раз в 10 минут: мёртвый endpoint успевал надолго увести
-# трафик мимо WARP. Переписывается только это расписание по умолчанию, своё не трогается.
+# трафик мимо WARP. Строка по умолчанию переписывается один раз, своё расписание не трогается.
 speed_up_schedule() {
-  local staged
-  grep -q '^\*/10 \* \* \* \* root .*warp-wireproxy-native\.sh --check' "$CRON_FILE" 2>/dev/null || return 0
+  local staged line
+  line='^\*/10 \* \* \* \* root ((/usr/bin/)?flock -n [^ ]+ )?[^ ]*warp-wireproxy-native\.sh --check --scan-count [0-9]+( --enough-good 1)?( >> [^ ]+ 2>&1)?$'
+  grep -qE "$line" "$CRON_FILE" 2>/dev/null || return 0
+  ! grep -qxF "$CRON_MARKER" "$CRON_FILE" || return 0
   staged="$(mktemp "$CRON_FILE.XXXXXX")" || return 1
-  if sed 's#^\*/10 \(\* \* \* \* root .*warp-wireproxy-native\.sh --check\)#*/2 \1#' "$CRON_FILE" > "$staged" &&
+  if { printf '%s\n' "$CRON_MARKER"; sed -E "\\#$line#s#^\\*/10 #*/2 #" "$CRON_FILE"; } > "$staged" &&
     chmod 0644 "$staged" && mv -f "$staged" "$CRON_FILE"; then
     log "Проверка WARP теперь идёт раз в 2 минуты вместо 10: $CRON_FILE"
     return 0
