@@ -53,7 +53,10 @@ GOOD_ENDPOINTS_FILE="$WG_DIR/warp-endpoints.good"
 BAD_ENDPOINTS_FILE="$WG_DIR/warp-endpoints.bad"
 SERVICE_FILE="/etc/systemd/system/wireproxy.service"
 TEST_URL="https://www.cloudflare.com/cdn-cgi/trace"
+TEST4_URL="https://1.1.1.1/cdn-cgi/trace"
 TEST6_URL="https://[2606:4700:4700::1111]/cdn-cgi/trace"
+# Эта строка отличает раздел [Resolve], поставленный проверкой, от написанного пользователем.
+PIN_COMMENT="# warpwp: IPv6 через туннель не отвечает, имена сайтов идут по IPv4"
 TMP_DIR=""
 RESULT_FILE=""
 CANDIDATES_FILE=""
@@ -1012,6 +1015,8 @@ init_scan_proxy_conf() {
   chmod 600 "$SCAN_PROXY_CONF"
   grep -qi '^BindAddress[[:space:]]*=' "$SCAN_PROXY_CONF" || { err "В $SCAN_PROXY_CONF отсутствует BindAddress."; return 1; }
   sed -i "s#^BindAddress[[:space:]]*=.*#BindAddress = $SCAN_SOCKS_HOST:$SCAN_SOCKS_PORT#I" "$SCAN_PROXY_CONF" || return 1
+  # Кандидатов оцениваем по IPv4: IPv6 боевому конфигу даёт или не даёт choose_family.
+  grep -qi '^\[Resolve\]' "$SCAN_PROXY_CONF" || pin_names_to_ipv4 "$SCAN_PROXY_CONF"
 }
 
 set_scan_endpoint() {
@@ -1311,14 +1316,48 @@ load_socks_bind_from_proxy() {
 }
 
 # Первый запрос после restart может не дождаться handshake, поэтому несколько попыток.
-ipv6_answers() {
+probe_warp() {
   local attempt trace
   for ((attempt = 1; attempt <= FINAL_CHECK_ATTEMPTS; attempt++)); do
-    trace="$(LC_ALL=C curl -g -m "$PROBE_TIMEOUT" -sS -x "$(socks_proxy_url)" "$TEST6_URL" 2>/dev/null)" || trace=""
+    trace="$(LC_ALL=C curl -g -m "$PROBE_TIMEOUT" -sS -x "$(socks_proxy_url)" "$1" 2>/dev/null)" || trace=""
     if grep -q '^warp=on$' <<< "$trace"; then return 0; fi
     if [[ "$attempt" -lt "$FINAL_CHECK_ATTEMPTS" ]]; then sleep "$QUICK_CHECK_RETRY_DELAY"; fi
   done
   return 1
+}
+
+pin_names_to_ipv4() {
+  [[ -z "$(tail -c1 "$1")" ]] || printf '\n' >> "$1"
+  printf '[Resolve]\n%s\nResolveStrategy = ipv4\n' "$PIN_COMMENT" >> "$1"
+}
+
+unpin_names() {
+  local line
+  line="$(grep -nxF "$PIN_COMMENT" "$PROXY_CONF" | head -n1 | cut -d: -f1)"
+  [[ -n "$line" ]] && sed -i "$((line - 1)),$((line + 1))d" "$PROXY_CONF"
+}
+
+# Имена сайтов идут по IPv6, только пока он отвечает через туннель: решается заново на каждой
+# проверке, потому что wireproxy берёт один адрес и на IPv4 сам не переходит.
+choose_family() {
+  local pinned="0"
+  grep -qi '^[[:space:]]*Address[[:space:]]*=.*:' "$PROXY_CONF" || return 0
+  if grep -qxF "$PIN_COMMENT" "$PROXY_CONF"; then
+    pinned="1"
+  elif grep -qi '^\[Resolve\]' "$PROXY_CONF"; then
+    return 0  # раздел пользователя
+  fi
+  probe_warp "$TEST4_URL" || return 0  # туннель не отвечает совсем: это дело перескана
+  if probe_warp "$TEST6_URL"; then
+    [[ "$pinned" == "1" ]] || return 0
+    unpin_names || return 1
+    log "IPv6 через WARP отвечает: сайты с IPv6 идут по нему."
+  else
+    [[ "$pinned" == "0" ]] || return 0
+    pin_names_to_ipv4 "$PROXY_CONF" || return 1
+    warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
+  fi
+  restart_wireproxy
 }
 
 # wireproxy читает только первую строку Address: с двумя строками (так писали версии до
@@ -1334,14 +1373,9 @@ merge_address_lines() {
     !address { print; next }
     !done { print "Address = " all; done = 1 }
   ' "$PROXY_CONF" "$PROXY_CONF" > "$merged" && chmod 600 "$merged" && mv -f "$merged" "$PROXY_CONF" || { rm -f "$merged"; return 1; }
-  if ! restart_wireproxy; then
-    cp -p "$before" "$PROXY_CONF" && restart_wireproxy
-    return 1
-  fi
-  if ipv6_answers; then ok "IPv6 через WARP работает."; return 0; fi
-  warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
-  printf '\n[Resolve]\nResolveStrategy = ipv4\n' >> "$PROXY_CONF" || return 1
-  restart_wireproxy
+  restart_wireproxy && return 0
+  cp -p "$before" "$PROXY_CONF" && restart_wireproxy
+  return 1
 }
 
 run_check_and_repair() {
@@ -1357,10 +1391,13 @@ run_check_and_repair() {
   ensure_service_exists || create_service
   ensure_wireproxy_ready_for_check || exit 1
   check_port || exit 1
-  if quick_warp_check; then
+  # Сбой здесь не отменяет проверку: чинить endpoint всё равно нужно.
+  merge_address_lines || warn "Объединить строки Address не удалось, проверяю как есть."
+  choose_family || warn "Выбрать IPv6 или IPv4 не удалось, проверяю как есть."
+  # IPv4 спрашиваем отдельно: проверка по имени может идти по IPv6.
+  if quick_warp_check && probe_warp "$TEST4_URL"; then
     ok "WARP живой, endpoint менять не нужно."
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
-    merge_address_lines || exit 1
     exit 0
   fi
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: перескан не нужен."; exit 0; fi
@@ -1368,6 +1405,7 @@ run_check_and_repair() {
   # Транзакция установки здесь не нужна: scan меняет только Endpoint, а его откатывает
   # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
   select_best_endpoint
+  choose_family || exit 1
   final_check || exit 1
   commit_scan_transaction
   echo; ok "Endpoint был автоматически заменён на рабочий: $BEST_ENDPOINT"
@@ -1463,6 +1501,7 @@ main() {
   restart_wireproxy || exit 1
   check_port || exit 1
   select_best_endpoint
+  choose_family || exit 1
   final_check || exit 1
   commit_scan_transaction
   commit_install_transaction
