@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.8"
+VERSION="1.2.9"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -53,6 +53,7 @@ GOOD_ENDPOINTS_FILE="$WG_DIR/warp-endpoints.good"
 BAD_ENDPOINTS_FILE="$WG_DIR/warp-endpoints.bad"
 SERVICE_FILE="/etc/systemd/system/wireproxy.service"
 TEST_URL="https://www.cloudflare.com/cdn-cgi/trace"
+TEST6_URL="https://[2606:4700:4700::1111]/cdn-cgi/trace"
 TMP_DIR=""
 RESULT_FILE=""
 CANDIDATES_FILE=""
@@ -706,8 +707,7 @@ write_configs() {
 # Do NOT run this file with wg-quick. Use wireproxy.service and $PROXY_CONF.
 [Interface]
 PrivateKey = $private
-Address = $address_v4/32
-Address = $address_v6/128
+Address = $address_v4/32, $address_v6/128
 DNS = 1.1.1.1
 MTU = 1280
 Table = off
@@ -727,8 +727,7 @@ EOF_WARP
   cat > "$PROXY_CONF" <<EOF_PROXY || return 1
 [Interface]
 PrivateKey = $private
-Address = $address_v4/32
-Address = $address_v6/128
+Address = $address_v4/32, $address_v6/128
 DNS = 1.1.1.1
 MTU = 1280
 
@@ -1311,6 +1310,40 @@ load_socks_bind_from_proxy() {
   validate_runtime_options
 }
 
+# Первый запрос после restart может не дождаться handshake, поэтому несколько попыток.
+ipv6_answers() {
+  local attempt trace
+  for ((attempt = 1; attempt <= FINAL_CHECK_ATTEMPTS; attempt++)); do
+    trace="$(LC_ALL=C curl -g -m "$PROBE_TIMEOUT" -sS -x "$(socks_proxy_url)" "$TEST6_URL" 2>/dev/null)" || trace=""
+    if grep -q '^warp=on$' <<< "$trace"; then return 0; fi
+    if [[ "$attempt" -lt "$FINAL_CHECK_ATTEMPTS" ]]; then sleep "$QUICK_CHECK_RETRY_DELAY"; fi
+  done
+  return 1
+}
+
+# wireproxy читает только первую строку Address: с двумя строками (так писали версии до
+# 1.2.9) у него не было IPv6. Объединяет их один раз, в рабочем конфиге.
+merge_address_lines() {
+  local merged="$PROXY_CONF.merged" before="$TMP_DIR/proxy.before-merge"
+  [[ "$(grep -ci '^[[:space:]]*Address[[:space:]]*=' "$PROXY_CONF")" -gt 1 ]] || return 0
+  log "Объединяю строки Address в $PROXY_CONF: из двух wireproxy читал только первую, без IPv6."
+  cp -p "$PROXY_CONF" "$before" || return 1
+  awk '
+    { address = tolower($0) ~ /^[[:space:]]*address[[:space:]]*=/ }
+    NR == FNR { if (address) { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*$/, "", v); all = all (all == "" ? "" : ", ") v }; next }
+    !address { print; next }
+    !done { print "Address = " all; done = 1 }
+  ' "$PROXY_CONF" "$PROXY_CONF" > "$merged" && chmod 600 "$merged" && mv -f "$merged" "$PROXY_CONF" || { rm -f "$merged"; return 1; }
+  if ! restart_wireproxy; then
+    cp -p "$before" "$PROXY_CONF" && restart_wireproxy
+    return 1
+  fi
+  if ipv6_answers; then ok "IPv6 через WARP работает."; return 0; fi
+  warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
+  printf '\n[Resolve]\nResolveStrategy = ipv4\n' >> "$PROXY_CONF" || return 1
+  restart_wireproxy
+}
+
 run_check_and_repair() {
   [[ -f "$PROXY_CONF" ]] || { err "Не найден $PROXY_CONF. Сначала запусти обычную установку без --check."; exit 1; }
   find_wireproxy_bin >/dev/null 2>&1 || { err "wireproxy не найден. Сначала запусти обычную установку без --check."; exit 1; }
@@ -1327,6 +1360,7 @@ run_check_and_repair() {
   if quick_warp_check; then
     ok "WARP живой, endpoint менять не нужно."
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
+    merge_address_lines || exit 1
     exit 0
   fi
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: перескан не нужен."; exit 0; fi
