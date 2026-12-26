@@ -4,7 +4,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.3.12"
+VERSION="1.3.13"
 REPO_SLUG="kuzzrus/WARP_WireProxy_Manager"
 GITHUB_API="https://api.github.com/repos/$REPO_SLUG"
 RELEASE_DOWNLOAD_BASE="https://github.com/$REPO_SLUG/releases/download"
@@ -30,8 +30,8 @@ LOGROTATE_FILE="/etc/logrotate.d/warp-wireproxy-manager"
 DEFAULT_SCAN_COUNT="25"
 QUICK_SCAN_COUNT="15"
 DEEP_SCAN_COUNT="150"
-DEFAULT_SCHEDULE="*/10 * * * *"
-DEFAULT_TIMER_MINUTES="10"
+DEFAULT_SCHEDULE="*/2 * * * *"
+DEFAULT_TIMER_MINUTES="2"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 ZAPRET_PORTS="443,2408,1843,1010,500,1701,4500,4443,8443,8095"
@@ -293,6 +293,7 @@ install_cron_check() {
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# warpwp: расписание задано, --check его больше не меняет
 $DEFAULT_SCHEDULE root $check_cmd >> $LOG_FILE 2>&1
 EOF_CRON
   chmod 0644 "$cron_tmp"
@@ -540,12 +541,16 @@ run_scan() {
   ensure_flock
   if command -v flock >/dev/null 2>&1; then
     exec {scan_lock_fd}>"$LOCK_FILE"
-    if flock -n -E 75 "$scan_lock_fd"; then
-      :
-    else
-      rc=$?
-      warn "Другая проверка уже выполняется (lock: $LOCK_FILE)."
-      return "$rc"
+    if ! flock -n -E 75 "$scan_lock_fd"; then
+      # Плановая проверка идёт каждые 2 минуты и при сбое занимает до минуты: ждём, а не отказываем.
+      log "Идёт другая проверка WARP, жду её окончания..."
+      if flock -w 120 -E 75 "$scan_lock_fd"; then
+        :
+      else
+        rc=$?
+        warn "Другая проверка уже выполняется (lock: $LOCK_FILE)."
+        return "$rc"
+      fi
     fi
   fi
   fix_routing --quiet
@@ -570,14 +575,18 @@ remove_project_wg_files() {
   if [[ -d "$WG_DIR" ]]; then warn "$WG_DIR оставлен: там есть посторонние файлы."; ls -1A "$WG_DIR" >&2 2>/dev/null || true; fi
   return 0
 }
-acquire_maintenance_locks() {
+acquire_check_lock() {
   local rc
   ensure_flock
   command -v flock >/dev/null 2>&1 || { err "flock required for safe removal."; return 1; }
   exec {CHECK_LOCK_FD}>"$LOCK_FILE"
-  if flock -w 15 -E 75 "$CHECK_LOCK_FD"; then :; else
-    rc=$?; err "Проверка WARP ещё выполняется. Удаление отменено; повтори через несколько секунд."; return "$rc"
+  if flock -w 120 -E 75 "$CHECK_LOCK_FD"; then :; else
+    rc=$?; err "Проверка WARP ещё выполняется. Удаление отменено; повтори через несколько минут."; return "$rc"
   fi
+}
+
+acquire_native_lock() {
+  local rc
   exec {NATIVE_LOCK_FD}>"$NATIVE_LOCK_FILE"
   if flock -w 15 -E 75 "$NATIVE_LOCK_FD"; then :; else
     rc=$?; flock -u "$CHECK_LOCK_FD" || true; exec {CHECK_LOCK_FD}>&-; err "Native-скрипт ещё выполняется. Удаление отменено; повтори позже."; return "$rc"
@@ -616,11 +625,12 @@ remove_safe() {
   read -rp "Продолжить? [y/N]: " ans
   case "$ans" in y|Y|yes|YES|да|Да) ;; *) echo "Отменено."; return 0 ;; esac
   acquire_admin_lock || return $?
-  # Сначала выключаем источники новых запусков, потом ждём уже начатый scan.
+  # Сначала дожидаемся идущей проверки: пока lock у нас, новые не начнутся, а отказ ничего не ломает.
+  acquire_check_lock || return $?
   remove_timer_check_quiet
   systemctl stop warp-wireproxy-check.service 2>/dev/null || true
   remove_cron_check
-  acquire_maintenance_locks || return $?
+  acquire_native_lock || return $?
   systemctl stop wireproxy 2>/dev/null || true
   systemctl disable wireproxy 2>/dev/null || true
   rm -f -- /etc/systemd/system/wireproxy.service "$NATIVE_BIN" "$LOG_FILE" "$TIMER_LOG_FILE" "$TIMER_ENV_FILE" "$LOGROTATE_FILE"
@@ -638,10 +648,11 @@ purge_all() {
   read -rp "Продолжить PURGE? [y/N]: " ans
   case "$ans" in y|Y|yes|YES|да|Да) ;; *) echo "Отменено."; return 0 ;; esac
   acquire_admin_lock || return $?
+  acquire_check_lock || return $?
   remove_timer_check_quiet
   systemctl stop warp-wireproxy-check.service 2>/dev/null || true
   remove_cron_check
-  acquire_maintenance_locks || return $?
+  acquire_native_lock || return $?
   fix_routing --quiet --force || { release_maintenance_locks; return 1; }
   systemctl stop wireproxy warp-svc wg-quick@warp wg-quick@wgcf 2>/dev/null || true
   systemctl disable wireproxy warp-svc wg-quick@warp wg-quick@wgcf 2>/dev/null || true

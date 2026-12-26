@@ -83,8 +83,8 @@ func TestEmbeddedScriptsAreTheReleaseAssets(t *testing.T) {
 		script []byte
 		want   string
 	}{
-		{"warpwp.sh of v1.3.12", managerScript, "5b605c9175aa788c9e01fcfc1d25a380e716152ac77017a19286c632ac943191"},
-		{"warp-wireproxy-native.sh of v1.3.12", nativeScript, "6872b6bcdafdb5315a962f8390b208469b1fb7b6762e4e5892ab5c27c8ccafb4"},
+		{"warpwp.sh of v1.3.13", managerScript, "3a7f013bd5e2f14a20d75571a4dcf041b1d766be11767c08ae521dbddc7aa950"},
+		{"warp-wireproxy-native.sh of v1.3.13", nativeScript, "7b5aeafdd5a8868911b6f55170ee31736774ce921280d03efc0796a7a69079dd"},
 	} {
 		sum := sha256.Sum256(tc.script)
 		if got := hex.EncodeToString(sum[:]); got != tc.want {
@@ -175,7 +175,7 @@ func TestInstallMakesAnOlderScriptExecutable(t *testing.T) {
 	}
 }
 
-// The scheduler runs $NATIVE_BIN directly every 10 minutes and bash reads a script as it executes it, so Install has to
+// The scheduler runs $NATIVE_BIN directly every 2 minutes and bash reads a script as it executes it, so Install has to
 // replace the file rather than rewrite the one a check may be running.
 func TestInstallReplacesTheScriptTheSchedulerMayBeRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -233,9 +233,14 @@ const sandboxedManager = `#!/usr/bin/env bash
 source "$WIREPROXY_TEST_MANAGER"
 MANAGER_BIN=/nonexistent/warpwp
 NATIVE_BIN=/nonexistent/warp-wireproxy-native.sh
+LOCK_FILE="$WIREPROXY_TEST_RECORD.check-lock"
+NATIVE_LOCK_FILE="$WIREPROXY_TEST_RECORD.native-lock"
+ADMIN_LOCK_FILE="$WIREPROXY_TEST_RECORD.admin-lock"
 need_root() { :; }
+ensure_flock() { :; }
 acquire_admin_lock() { :; }
-acquire_maintenance_locks() { :; }
+acquire_check_lock() { :; }
+acquire_native_lock() { :; }
 release_maintenance_locks() { :; }
 remove_timer_check_quiet() { :; }
 remove_cron_check() { :; }

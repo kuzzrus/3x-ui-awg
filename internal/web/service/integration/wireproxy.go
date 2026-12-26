@@ -30,8 +30,8 @@ const wireproxyActionTimeout = 30 * time.Second
 // units that may ignore SIGTERM. When it is up the call returns and the cleanup goes on.
 const wireproxyFixRoutingTimeout = 2 * time.Minute
 
-// wireproxyRemoveTimeout covers warpwp --remove at its slowest: two 15s waits on maintenance locks, and systemd's
-// default 90s stop timeout for each of the two units (the check and wireproxy) that may ignore SIGTERM.
+// wireproxyRemoveTimeout covers warpwp --remove at its slowest: 2 min for a running check, 15s for the native lock,
+// and systemd's default 90s stop timeout of wireproxy, which may ignore SIGTERM. The check is idle by then.
 const wireproxyRemoveTimeout = 5 * time.Minute
 
 // WireproxyStatus is the panel-facing status shape: a curated subset of
