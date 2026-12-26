@@ -1347,7 +1347,8 @@ choose_family() {
   elif grep -qi '^\[Resolve\]' "$PROXY_CONF"; then
     return 0  # раздел пользователя
   fi
-  probe_warp "$TEST4_URL" || return 0  # туннель не отвечает совсем: это дело перескана
+  # Туннель, не отвечающий совсем, оставляем перескану. После него IPv4 уже проверен (ipv4-ok).
+  [[ "${1:-}" == "ipv4-ok" ]] || probe_warp "$TEST4_URL" || return 0
   if probe_warp "$TEST6_URL"; then
     [[ "$pinned" == "1" ]] || return 0
     unpin_names || return 1
@@ -1394,10 +1395,11 @@ run_check_and_repair() {
   # Сбой здесь не отменяет проверку: чинить endpoint всё равно нужно.
   merge_address_lines || warn "Объединить строки Address не удалось, проверяю как есть."
   choose_family || warn "Выбрать IPv6 или IPv4 не удалось, проверяю как есть."
-  # IPv4 спрашиваем отдельно: проверка по имени может идти по IPv6.
-  if quick_warp_check && probe_warp "$TEST4_URL"; then
+  if quick_warp_check; then
     ok "WARP живой, endpoint менять не нужно."
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
+    # Только сообщаем: перескан судит по имени, и из-за 1.1.1.1 он перезапускал бы прокси каждый раз.
+    probe_warp "$TEST4_URL" || warn "IPv4 через WARP не отвечает (проверен 1.1.1.1)."
     exit 0
   fi
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: перескан не нужен."; exit 0; fi
@@ -1405,7 +1407,7 @@ run_check_and_repair() {
   # Транзакция установки здесь не нужна: scan меняет только Endpoint, а его откатывает
   # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
   select_best_endpoint
-  choose_family || exit 1
+  choose_family ipv4-ok || exit 1
   final_check || exit 1
   commit_scan_transaction
   echo; ok "Endpoint был автоматически заменён на рабочий: $BEST_ENDPOINT"
@@ -1501,7 +1503,7 @@ main() {
   restart_wireproxy || exit 1
   check_port || exit 1
   select_best_endpoint
-  choose_family || exit 1
+  choose_family ipv4-ok || exit 1
   final_check || exit 1
   commit_scan_transaction
   commit_install_transaction
