@@ -1481,6 +1481,8 @@ choose_family() {
   else
     # Следующая проба IPv6 тоже через час: неудачная длится до 28 секунд и держала бы lock на каждой проверке.
     [[ "$pinned" == "0" ]] || { touch "$PROXY_CONF"; return 0; }
+    # Замолчал и IPv4 — это обрыв туннеля, а не IPv6.
+    [[ "${1:-}" == "ipv4-ok" ]] || probe_warp "$TEST4_URL" || return 0
     pin_names_to_ipv4 "$PROXY_CONF" || return 1
     warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
   fi
@@ -1492,6 +1494,7 @@ fall_back_to_ipv4() {
   ! grep -q '^warp=on$' <<< "$BEST_TRACE" || return 1  # ответ был: не прошла policy, а не IPv6
   grep -qi '^[[:space:]]*Address[[:space:]]*=.*:' "$PROXY_CONF" || return 1
   grep -qi '^\[Resolve\]' "$PROXY_CONF" && return 1  # уже IPv4 или раздел пользователя
+  ! probe_warp "$TEST_URL" || return 0  # туннель вернулся сам: перезапуск только оборвал бы соединения
   pin_names_to_ipv4 "$PROXY_CONF" || return 1
   warn "Сайты по IPv6 через WARP не открываются: перевожу имена на IPv4."
   restart_wireproxy
@@ -1549,7 +1552,8 @@ run_check_and_repair() {
   # Сбой здесь не отменяет проверку: чинить endpoint всё равно нужно.
   merge_address_lines || warn "Объединить строки Address не удалось, проверяю как есть."
   choose_family || warn "Выбрать IPv6 или IPv4 не удалось, проверяю как есть."
-  if quick_warp_check || { fall_back_to_ipv4 && quick_warp_check; }; then
+  # Откат на IPv4 — только пока IPv4 отвечает: молчащему туннелю нужен перескан, а не перезапуск.
+  if quick_warp_check || { probe_warp "$TEST4_URL" && fall_back_to_ipv4 && quick_warp_check; }; then
     ok "WARP живой, endpoint менять не нужно."
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
     # Только сообщаем: перескан судит по имени, и из-за 1.1.1.1 он перезапускал бы прокси каждый раз.
