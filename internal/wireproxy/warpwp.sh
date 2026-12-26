@@ -593,8 +593,6 @@ acquire_native_lock() {
   fi
 }
 
-acquire_maintenance_locks() { acquire_check_lock && acquire_native_lock; }
-
 release_maintenance_locks() {
   [[ -n "${NATIVE_LOCK_FD:-}" ]] && flock -u "$NATIVE_LOCK_FD" 2>/dev/null || true
   [[ -n "${CHECK_LOCK_FD:-}" ]] && flock -u "$CHECK_LOCK_FD" 2>/dev/null || true
