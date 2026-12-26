@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/wireproxy"
 )
 
@@ -110,6 +111,17 @@ func (s *WireproxyService) Stop() error {
 // a short series of requests) -- the longest-running action this service
 // exposes.
 const repairTimeout = 5 * time.Minute
+
+// RefreshScripts brings an installation's scripts up to the ones this build carries, so their fixes need no reinstall.
+func (s *WireproxyService) RefreshScripts(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, wireproxyActionTimeout)
+	defer cancel()
+	if updated, err := wireproxy.Refresh(ctx); err != nil {
+		logger.Warning("wireproxy: failed to update the installed scripts:", err)
+	} else if updated {
+		logger.Info("wireproxy: the installed scripts were updated to the ones this panel carries")
+	}
+}
 
 // Repair re-runs warpwp's own endpoint scan/repair on demand -- the same
 // action its cron/timer scheduler performs periodically on its own.

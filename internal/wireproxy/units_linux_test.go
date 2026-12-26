@@ -13,6 +13,7 @@ import (
 // its own, which is what lets it write under /usr and /etc, and the status poll, which writes nothing, does not.
 func TestTheActionsThatChangeTheHostRunAsUnitsAndTheStatusDoesNot(t *testing.T) {
 	withEmbeddedStandIns(t)
+	withFakeSystemctl(t, true, "enabled")
 	managerScript = []byte("#!/usr/bin/env bash\necho \"$*\" >> \"$(dirname \"$0\")/record\"\n[ \"$1\" != --status-json ] || echo '{}'\n")
 	fake := hostactiontest.Use(t, "255")
 	ctx := context.Background()

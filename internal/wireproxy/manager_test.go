@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -82,8 +83,8 @@ func TestEmbeddedScriptsAreTheReleaseAssets(t *testing.T) {
 		script []byte
 		want   string
 	}{
-		{"warpwp.sh of v1.3.9", managerScript, "36bd1c13684207515420f852474dbbdcbbbc5c0a42813bc65fe10e530a7291e8"},
-		{"warp-wireproxy-native.sh of v1.3.9", nativeScript, "fdad34fa42f3b5282eca21a417e620cb8b222c7d0fafb6b99c2ddf6907b8c0ae"},
+		{"warpwp.sh of v1.3.11", managerScript, "17b70dc7b36220d6e467fafaaf268d0f5e1348a8901205153b01c0572d66dffa"},
+		{"warp-wireproxy-native.sh of v1.3.11", nativeScript, "d5a9e7341d7365c92a2aad81fdc80cffe2807cb96fa9448b6bf74a1ec1fc56d5"},
 	} {
 		sum := sha256.Sum256(tc.script)
 		if got := hex.EncodeToString(sum[:]); got != tc.want {
@@ -269,7 +270,7 @@ func withSandboxedManager(t *testing.T, overrides ...string) (record string) {
 	return record
 }
 
-// The manager (v1.3.9) removes the system WARP routing only when told --force and otherwise warns and succeeds, which
+// The manager removes the system WARP routing only when told --force and otherwise warns and succeeds, which
 // would leave the panel's fix button reporting a cleanup that never happened.
 func TestFixRoutingClearsTheSystemWarpRouting(t *testing.T) {
 	record := withSandboxedManager(t)
@@ -358,12 +359,93 @@ func TestRepairRefusesToLetWarpwpFetchTheScripts(t *testing.T) {
 	}
 }
 
+// withFakeSystemctl stands in for systemd: it records each call and answers is-active and is-enabled as told.
+func withFakeSystemctl(t *testing.T, active bool, enabled string) (record string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	record = filepath.Join(dir, "calls")
+	activeExit, enabledExit := 3, 1
+	if active {
+		activeExit = 0
+	}
+	if enabled == "enabled" {
+		enabledExit = 0
+	}
+	fake := filepath.Join(dir, "systemctl")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\ncase $1 in\nis-active) exit %d ;;\nis-enabled) echo %q; exit %d ;;\nesac\n",
+		record, activeExit, enabled, enabledExit)
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatalf("writing the stand-in for systemctl: %v", err)
+	}
+	real := systemctlPath
+	t.Cleanup(func() { systemctlPath = real })
+	systemctlPath = fake
+	return record
+}
+
+// warpwp's scheduled check starts a service that is only stopped, so Stop has to disable it and Start to enable it.
+func TestStopSwitchesTheServiceOffAndStartBackOn(t *testing.T) {
+	withFakeManagerBin(t, true)
+	record := withFakeSystemctl(t, true, "enabled")
+
+	if err := Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	if got, want := readRecord(t, record), "disable --now wireproxy\nenable --now wireproxy\n"; got != want {
+		t.Errorf("systemctl was run with\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The check skips a service that Stop switched off, and would report success for doing nothing.
+func TestRepairSaysWhenTheServiceIsSwitchedOff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		active  bool
+		enabled string
+		runs    bool
+	}{
+		{"switched off", false, "disabled", false},
+		{"masked", false, "masked", false},
+		{"crashed", false, "enabled", true},
+		{"running without being enabled", true, "disabled", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := withEmbeddedStandIns(t)
+			withFakeSystemctl(t, tc.active, tc.enabled)
+			if err := Install(context.Background()); err != nil {
+				t.Fatalf("Install: %v", err)
+			}
+
+			err := Repair(context.Background(), RepairCheck)
+
+			ran := strings.TrimSpace(readRecord(t, record)) == "--check"
+			if ran != tc.runs {
+				t.Errorf("the scan ran = %v, want %v (error: %v)", ran, tc.runs, err)
+			}
+			if tc.runs && err != nil {
+				t.Errorf("Repair: %v", err)
+			}
+			if !tc.runs && (err == nil || !strings.Contains(err.Error(), "stopped")) {
+				t.Errorf("Repair error = %v, want it to say the service is stopped", err)
+			}
+		})
+	}
+}
+
 // With the native script in place Repair runs the scan its mode names.
 func TestRepairRunsTheScanWhenTheNativeScriptIsPlaced(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file modes mean nothing on Windows")
 	}
 	record := withEmbeddedStandIns(t)
+	withFakeSystemctl(t, true, "enabled")
 	if err := Install(context.Background()); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
