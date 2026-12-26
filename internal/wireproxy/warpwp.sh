@@ -4,7 +4,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.3.12"
+VERSION="1.3.13"
 REPO_SLUG="kuzzrus/WARP_WireProxy_Manager"
 GITHUB_API="https://api.github.com/repos/$REPO_SLUG"
 RELEASE_DOWNLOAD_BASE="https://github.com/$REPO_SLUG/releases/download"
@@ -30,8 +30,8 @@ LOGROTATE_FILE="/etc/logrotate.d/warp-wireproxy-manager"
 DEFAULT_SCAN_COUNT="25"
 QUICK_SCAN_COUNT="15"
 DEEP_SCAN_COUNT="150"
-DEFAULT_SCHEDULE="*/10 * * * *"
-DEFAULT_TIMER_MINUTES="10"
+DEFAULT_SCHEDULE="*/2 * * * *"
+DEFAULT_TIMER_MINUTES="2"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 ZAPRET_PORTS="443,2408,1843,1010,500,1701,4500,4443,8443,8095"

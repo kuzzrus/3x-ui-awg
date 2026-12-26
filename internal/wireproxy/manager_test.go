@@ -83,8 +83,8 @@ func TestEmbeddedScriptsAreTheReleaseAssets(t *testing.T) {
 		script []byte
 		want   string
 	}{
-		{"warpwp.sh of v1.3.12", managerScript, "5b605c9175aa788c9e01fcfc1d25a380e716152ac77017a19286c632ac943191"},
-		{"warp-wireproxy-native.sh of v1.3.12", nativeScript, "6872b6bcdafdb5315a962f8390b208469b1fb7b6762e4e5892ab5c27c8ccafb4"},
+		{"warpwp.sh of v1.3.13", managerScript, "dcf1a025ed07d6f848dd5dc9df9245432cef64757b99e67f0c0238f9c497cdba"},
+		{"warp-wireproxy-native.sh of v1.3.13", nativeScript, "70a8ade5164529865429189ac0abd1f1fec36766efe928f7c0ef1a9acd63cda5"},
 	} {
 		sum := sha256.Sum256(tc.script)
 		if got := hex.EncodeToString(sum[:]); got != tc.want {
@@ -175,7 +175,7 @@ func TestInstallMakesAnOlderScriptExecutable(t *testing.T) {
 	}
 }
 
-// The scheduler runs $NATIVE_BIN directly every 10 minutes and bash reads a script as it executes it, so Install has to
+// The scheduler runs $NATIVE_BIN directly every 2 minutes and bash reads a script as it executes it, so Install has to
 // replace the file rather than rewrite the one a check may be running.
 func TestInstallReplacesTheScriptTheSchedulerMayBeRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {

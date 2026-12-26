@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.9"
+VERSION="1.2.10"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -32,6 +32,14 @@ POLICY_MODE="${WARPWP_POLICY_MODE:-prefer}"
 # лучший из найденных. Без этого --deep-scan гонял все 150 полных проверок
 # даже когда рабочий нашёлся на первой.
 ENOUGH_GOOD="3"
+# Кандидаты проверяются параллельно, каждый в своём wireproxy, и берётся лучший, а не первый
+# рабочий. Первые RACE_FIRST проверяются все, дальше — пока не наберётся ENOUGH_GOOD.
+RACE_JOBS="8"          # сколько кандидатов проверяется одновременно
+RACE_FIRST="16"
+RACE_RANDOM="6"        # случайных кандидатов среди первых: так находится адрес лучше кэшированных
+RACE_JOB_KB="49152"    # запас памяти на один пробный wireproxy
+MEMINFO_FILE="/proc/meminfo"
+CRON_FILE="${WARPWP_CRON_FILE:-/etc/cron.d/warp-wireproxy-check}"
 PROBE_TIMEOUT="8"     # curl-таймаут при переборе кандидатов
 FINAL_TIMEOUT="15"    # curl-таймаут финальной проверки
 PORT_WAIT_TRIES="30"  # 30 x 0.1s = 3s ожидания, пока wireproxy займёт порт
@@ -88,7 +96,7 @@ LAST_STABILITY_TIME=""
 CURRENT_SCANNER="native"
 ZAPRET_PORTS="443,2408,1843,1010,500,1701,4500,4443,8443,8095"
 
-WARP_PREFIXES=("162.159.192" "162.159.193" "162.159.194" "162.159.195" "188.114.96" "188.114.97" "188.114.98" "188.114.99" "8.34.146" "8.39.214" "8.39.204" "8.6.112" "8.35.211" "8.39.125" "8.47.69")
+WARP_PREFIXES=("162.159.192" "162.159.193" "162.159.194" "162.159.195" "188.114.96" "188.114.97" "188.114.98" "188.114.99" "188.114.100" "188.114.101" "188.114.102" "188.114.103" "8.34.146" "8.39.214" "8.39.204" "8.6.112" "8.35.211" "8.39.125" "8.47.69")
 WARP_PORTS=(500 854 859 864 878 880 890 891 894 903 908 928 934 939 942 943 945 946 955 968 987 988 1002 1010 1014 1018 1070 1074 1180 1387 1701 1843 2371 2408 2506 3138 3476 3581 3854 4177 4198 4233 4500 5279 5956 7103 7152 7156 7281 7559 8319 8742 8854 8886)
 CUSTOM_ENDPOINTS=()
 
@@ -966,7 +974,43 @@ remember_good_endpoint() { local ep="${1:-}" time="${2:-0}" colo="${3:-unknown}"
 remember_bad_endpoint() { local ep="${1:-}" ts count; [[ -z "$ep" ]] && return 0; mkdir -p "$WG_DIR"; touch "$BAD_ENDPOINTS_FILE"; ts="$(date +%s)"; count="$(awk -v ep="$ep" -F'\t' '$1 == ep {print $2}' "$BAD_ENDPOINTS_FILE" 2>/dev/null | tail -n1)"; count="${count:-0}"; count=$((count + 1)); awk -v ep="$ep" -F'\t' '$1 != ep {print}' "$BAD_ENDPOINTS_FILE" > "${BAD_ENDPOINTS_FILE}.tmp" 2>/dev/null || true; mv "${BAD_ENDPOINTS_FILE}.tmp" "$BAD_ENDPOINTS_FILE" 2>/dev/null || true; printf '%s\t%s\t%s\n' "$ep" "$count" "$ts" >> "$BAD_ENDPOINTS_FILE"; tail -n 200 "$BAD_ENDPOINTS_FILE" > "${BAD_ENDPOINTS_FILE}.tmp" || true; mv "${BAD_ENDPOINTS_FILE}.tmp" "$BAD_ENDPOINTS_FILE" 2>/dev/null || true; }
 is_bad_endpoint() { local ep="${1:-}" now ts count age; [[ -z "$ep" || ! -f "$BAD_ENDPOINTS_FILE" ]] && return 1; now="$(date +%s)"; count="$(awk -v ep="$ep" -F'\t' '$1 == ep {print $2}' "$BAD_ENDPOINTS_FILE" | tail -n1)"; ts="$(awk -v ep="$ep" -F'\t' '$1 == ep {print $3}' "$BAD_ENDPOINTS_FILE" | tail -n1)"; count="${count:-0}"; ts="${ts:-0}"; age=$((now - ts)); [[ "$count" -ge 3 && "$age" -lt 86400 ]]; }
 append_candidate() { local ep="${1:-}" forced="${2:-0}"; [[ -z "$ep" ]] && return 0; [[ "$forced" == "1" ]] || ! is_bad_endpoint "$ep" || return 0; grep -qxF "$ep" "$CANDIDATES_FILE" 2>/dev/null || echo "$ep" >> "$CANDIDATES_FILE"; }
-generate_endpoint_candidates() { : > "$CANDIDATES_FILE"; local current_endpoint ep made attempts prefix last_octet port; if [[ "$USE_CUSTOM_ENDPOINTS" == "1" ]]; then for ep in "${CUSTOM_ENDPOINTS[@]}"; do append_candidate "$ep" "1"; done; ok "Пользовательских endpoint: $(wc -l < "$CANDIDATES_FILE" | tr -d ' ')"; return 0; fi; current_endpoint="$(get_current_endpoint || true)"; [[ -n "$current_endpoint" ]] && append_candidate "$current_endpoint"; if [[ -f "$GOOD_ENDPOINTS_FILE" ]]; then while IFS=$'\t' read -r ep _rest; do append_candidate "$ep"; done < <(LC_ALL=C sort -t $'\t' -k2,2n "$GOOD_ENDPOINTS_FILE" | head -n 20); fi; for ep in engage.cloudflareclient.com:2408 162.159.192.244:1843 162.159.195.100:1010 162.159.193.10:2408 188.114.96.10:2408 188.114.97.10:2408; do append_candidate "$ep"; done; made=0; attempts=0; while [[ "$made" -lt "$SCAN_COUNT" && "$attempts" -lt $((SCAN_COUNT * 10 + 200)) ]]; do attempts=$((attempts + 1)); prefix="${WARP_PREFIXES[$((RANDOM % ${#WARP_PREFIXES[@]}))]}"; last_octet="$((RANDOM % 256))"; port="${WARP_PORTS[$((RANDOM % ${#WARP_PORTS[@]}))]}"; ep="${prefix}.${last_octet}:${port}"; if ! grep -qxF "$ep" "$CANDIDATES_FILE" 2>/dev/null && ! is_bad_endpoint "$ep"; then echo "$ep" >> "$CANDIDATES_FILE"; made=$((made + 1)); fi; done; ok "Кандидатов endpoint: $(wc -l < "$CANDIDATES_FILE" | tr -d ' ')"; }
+append_random_candidates() {
+  local want="$1" made=0 attempts=0 ep
+  while [[ "$made" -lt "$want" && "$attempts" -lt $((want * 10 + 200)) ]]; do
+    attempts=$((attempts + 1))
+    ep="${WARP_PREFIXES[$((RANDOM % ${#WARP_PREFIXES[@]}))]}.$((RANDOM % 256)):${WARP_PORTS[$((RANDOM % ${#WARP_PORTS[@]}))]}"
+    if ! grep -qxF "$ep" "$CANDIDATES_FILE" 2>/dev/null && ! is_bad_endpoint "$ep"; then
+      echo "$ep" >> "$CANDIDATES_FILE"
+      made=$((made + 1))
+    fi
+  done
+}
+
+# Порядок важен: первые RACE_FIRST идут в общую гонку — текущий, три лучших из кэша, заведомо
+# рабочие и случайные. Остальной кэш и остальные случайные — только если этого не хватило.
+generate_endpoint_candidates() {
+  : > "$CANDIDATES_FILE"
+  local current_endpoint ep first_random
+  local -a cached=()
+  if [[ "$USE_CUSTOM_ENDPOINTS" == "1" ]]; then
+    for ep in "${CUSTOM_ENDPOINTS[@]}"; do append_candidate "$ep" "1"; done
+    ok "Пользовательских endpoint: $(wc -l < "$CANDIDATES_FILE" | tr -d ' ')"
+    return 0
+  fi
+  current_endpoint="$(get_current_endpoint || true)"
+  [[ -n "$current_endpoint" ]] && append_candidate "$current_endpoint"
+  if [[ -f "$GOOD_ENDPOINTS_FILE" ]]; then
+    mapfile -t cached < <(LC_ALL=C sort -t $'\t' -k2,2n "$GOOD_ENDPOINTS_FILE" | head -n 20 | cut -f1)
+  fi
+  for ep in ${cached[@]+"${cached[@]:0:3}"} engage.cloudflareclient.com:2408 162.159.192.244:1843 162.159.195.100:1010 162.159.193.10:2408 188.114.96.10:2408 188.114.97.10:2408; do
+    append_candidate "$ep"
+  done
+  first_random=$((SCAN_COUNT < RACE_RANDOM ? SCAN_COUNT : RACE_RANDOM))
+  append_random_candidates "$first_random"
+  for ep in ${cached[@]+"${cached[@]:3}"}; do append_candidate "$ep"; done
+  append_random_candidates $((SCAN_COUNT - first_random))
+  ok "Кандидатов endpoint: $(wc -l < "$CANDIDATES_FILE" | tr -d ' ')"
+}
 
 stability_check() {
   local first_time="$1" raw http_code warp time_total i successes=1 tail_failures=0 times
@@ -997,16 +1041,26 @@ scan_port_free() {
   ! ss -H -lnt 2>/dev/null | awk '{print $4}' | awk -F: '{print $NF}' | grep -qx "$port"
 }
 
-pick_scan_socks_port() {
-  local port=$((SOCKS_PORT + 1)) tries=0
+# Свободные порты для пробных инстансов, по одному на строку; сколько нашлось, столько и отдаёт.
+pick_scan_socks_ports() {
+  local want="$1" port=$((SOCKS_PORT + 1)) tries=0 found=0
   [[ "$port" -le 65535 ]] || port=20000
-  while [[ "$tries" -lt 200 ]]; do
-    if scan_port_free "$port"; then printf '%s' "$port"; return 0; fi
+  while [[ "$found" -lt "$want" && "$tries" -lt 200 ]]; do
+    if scan_port_free "$port"; then printf '%s\n' "$port"; found=$((found + 1)); fi
     port=$((port + 1))
     [[ "$port" -le 65535 ]] || port=20000
     tries=$((tries + 1))
   done
-  return 1
+  [[ "$found" -gt 0 ]]
+}
+
+# Сколько проб можно держать сразу: на сервере с малой памятью меньше RACE_JOBS.
+race_jobs() {
+  local available jobs="$RACE_JOBS"
+  available="$(awk '/^MemAvailable:/{print $2; exit}' "$MEMINFO_FILE" 2>/dev/null || true)"
+  if [[ "$available" =~ ^[0-9]+$ ]] && ((available / RACE_JOB_KB < jobs)); then jobs=$((available / RACE_JOB_KB)); fi
+  ((jobs >= 1)) || jobs=1
+  printf '%s' "$jobs"
 }
 
 init_scan_proxy_conf() {
@@ -1069,7 +1123,6 @@ test_endpoint() {
   LC_ALL=C curl -m "$PROBE_TIMEOUT" -sS -x "$(socks_proxy_url "$SCAN_SOCKS_HOST" "$SCAN_SOCKS_PORT")" -w '\n__TIME_TOTAL__=%{time_total}\n__HTTP_CODE__=%{http_code}\n' "$TEST_URL" > "$trace_file" 2>/dev/null || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     printf '%s\tFAIL\tcurl_rc=%s\t-\t-\t-\t-\t100\t0\t-\t%s\n' "$ep" "$rc" "$CURRENT_SCANNER" >> "$RESULT_FILE"
-    remember_bad_endpoint "$ep"
     rm -f "$trace_file"
     return 1
   fi
@@ -1082,21 +1135,61 @@ test_endpoint() {
   rm -f "$trace_file"
   if [[ "$http_code" != "200" || "$warp" != "on" || -z "$time_total" ]]; then
     printf '%s\tFAIL\t%s\t%s\t%s\t%s\t%s\t100\t0\t-\t%s\n' "$ep" "${time_total:-9}" "${ip:--}" "${colo:--}" "${loc:--}" "${warp:--}" "$CURRENT_SCANNER" >> "$RESULT_FILE"
-    remember_bad_endpoint "$ep"
     return 1
   fi
   if ! stability_check "$time_total"; then
-    printf '%s\tUNSTABLE\t%s\t%s\t%s\t%s\t%s\t%s\t0\t-\t%s\n' "$ep" "${LAST_STABILITY_TIME:-$time_total}" "$ip" "$colo" "$loc" "$warp" "$LAST_STABILITY_LOSS" "$CURRENT_SCANNER" >> "$RESULT_FILE"
-    remember_bad_endpoint "$ep"
+    printf '%s\tUNSTABLE\t%s\t%s\t%s\t%s\t%s\t%s\t0\t-\t%s\n' "$ep" "${LAST_STABILITY_TIME:-$time_total}" "${ip:--}" "${colo:-unknown}" "${loc:-unknown}" "$warp" "$LAST_STABILITY_LOSS" "$CURRENT_SCANNER" >> "$RESULT_FILE"
     return 1
   fi
   time_total="${LAST_STABILITY_TIME:-$time_total}"
   LAST_POLICY_MATCH="1"
   policy="MATCH"
   if ! endpoint_matches_policy "$colo" "$loc"; then LAST_POLICY_MATCH="0"; policy="MISMATCH"; fi
-  printf '%s\tOK\t%s\t%s\t%s\t%s\t%s\t%s\t1\t%s\t%s\n' "$ep" "$time_total" "$ip" "$colo" "$loc" "$warp" "$LAST_STABILITY_LOSS" "$policy" "$CURRENT_SCANNER" >> "$RESULT_FILE"
-  remember_good_endpoint "$ep" "$time_total" "$colo" "$loc" "$LAST_STABILITY_LOSS" "1" "$CURRENT_SCANNER"
+  # Пустое поле сдвинуло бы колонки в remember_results: табуляции read склеивает.
+  printf '%s\tOK\t%s\t%s\t%s\t%s\t%s\t%s\t1\t%s\t%s\n' "$ep" "$time_total" "${ip:--}" "${colo:-unknown}" "${loc:-unknown}" "$warp" "$LAST_STABILITY_LOSS" "$policy" "$CURRENT_SCANNER" >> "$RESULT_FILE"
   return 0
+}
+
+# Кэши good и bad пишет только главный процесс: параллельные пробы затирали бы их друг другу.
+remember_results() {
+  local ep status time_total ip colo loc warp loss stable policy scanner
+  while IFS=$'\t' read -r ep status time_total ip colo loc warp loss stable policy scanner; do
+    case "$status" in
+      OK) remember_good_endpoint "$ep" "$time_total" "$colo" "$loc" "$loss" "1" "$scanner" ;;
+      UNSTABLE) remember_bad_endpoint "$ep" ;;
+      # config_update и service_restart — сбои этого сервера, а не адреса.
+      FAIL) [[ "$time_total" == "config_update" || "$time_total" == "service_restart" ]] || remember_bad_endpoint "$ep" ;;
+    esac
+  done < "$1"
+}
+
+# Одна проба в своём wireproxy. Зовётся только в подоболочке, поэтому пути и порт у каждой свои.
+race_probe() {
+  local slot="$1" ep="$2" port="$3" template="$SCAN_PROXY_CONF"
+  trap - EXIT INT TERM
+  TMP_DIR="$TMP_DIR/race/$slot"
+  mkdir -p "$TMP_DIR" || return 1
+  SCAN_PROXY_CONF="$TMP_DIR/scan-proxy.conf"
+  SCAN_PID_FILE="$TMP_DIR/scan-wireproxy.pid"
+  RESULT_FILE="$TMP_DIR/result.tsv"
+  SCAN_SOCKS_PORT="$port"
+  : > "$RESULT_FILE"
+  cp "$template" "$SCAN_PROXY_CONF" || return 1
+  sed -i "s#^BindAddress[[:space:]]*=.*#BindAddress = $SCAN_SOCKS_HOST:$port#I" "$SCAN_PROXY_CONF" || return 1
+  test_endpoint "$ep" || true
+  stop_scan_wireproxy
+}
+
+# Прерванная гонка не должна оставить за собой пробные wireproxy.
+stop_race() {
+  local pid pid_file
+  for pid in $(jobs -p); do kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  [[ -n "${TMP_DIR:-}" ]] || return 0
+  for pid_file in "$TMP_DIR"/race/*/scan-wireproxy.pid; do
+    [[ -f "$pid_file" ]] || continue
+    SCAN_PID_FILE="$pid_file" stop_scan_wireproxy
+  done
 }
 
 pick_best_line() {
@@ -1117,11 +1210,15 @@ apply_best_line() {
   BEST_LOSS="$(printf '%s' "$best_line" | awk -F'\t' '{print $8}')"
   BEST_STABLE="$(printf '%s' "$best_line" | awk -F'\t' '{print $9}')"
   BEST_SCANNER="$(printf '%s' "$best_line" | awk -F'\t' '{print $11}')"
-  # Победитель был проверен только на теневом инстансе — боевой сервис ещё
-  # ни разу не переключался на него, поэтому restart здесь всегда нужен.
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: endpoint не меняю."; exit 0; fi
-  set_endpoint "$BEST_ENDPOINT" || return 1
-  restart_wireproxy || return 1
+  # Победитель проверен на пробном инстансе, поэтому боевой переключается restart'ом. Но если это
+  # текущий адрес и боевой прокси на нём снова отвечает, restart только оборвал бы соединения.
+  if [[ "$CHECK_ONLY" == "1" && "$BEST_ENDPOINT" == "$(get_current_endpoint || true)" ]] && probe_warp "$TEST_URL"; then
+    log "Текущий endpoint снова отвечает и остаётся лучшим: wireproxy не перезапускаю."
+  else
+    set_endpoint "$BEST_ENDPOINT" || return 1
+    restart_wireproxy || return 1
+  fi
   remember_good_endpoint "$BEST_ENDPOINT" "$BEST_TIME" "$BEST_COLO" "$BEST_LOC" "$BEST_LOSS" "$BEST_STABLE" "$BEST_SCANNER"
   ok "Выбран endpoint: $BEST_ENDPOINT time_total=$BEST_TIME probe_loss=${BEST_LOSS}% colo=$BEST_COLO loc=$BEST_LOC scanner=$BEST_SCANNER"
 }
@@ -1130,33 +1227,39 @@ select_best_endpoint_native() {
   CURRENT_SCANNER="native"
   generate_endpoint_candidates
   : > "$RESULT_FILE"
-  local ep best_line total good_count=0 tested=0
-  # Каждый test_endpoint здесь перезапускает только теневой инстанс на
-  # SCAN_SOCKS_PORT (см. select_best_endpoint), боевой $PROXY_CONF во время
-  # перебора не трогается вообще — его меняет только apply_best_line в конце,
-  # ровно один раз, на уже выбранного победителя.
-  total="$(wc -l < "$CANDIDATES_FILE" | tr -d ' ')"
-  while IFS= read -r ep; do
-    [[ -z "$ep" ]] && continue
-    tested=$((tested + 1))
-    log "Проверяю $ep"
-    if test_endpoint "$ep"; then
-      if [[ "$LAST_POLICY_MATCH" == "1" ]]; then
-        ok "$ep работает и соответствует policy"
-        good_count=$((good_count + 1))
-      else
-        warn "$ep работает, но не соответствует policy"
-      fi
-      if [[ "$good_count" -ge "$ENOUGH_GOOD" ]]; then
-        log "Набрано рабочих endpoint'ов: $good_count. Останавливаю перебор."
-        break
-      fi
-    else
-      warn "$ep не подошёл"
-    fi
-  done < "$CANDIDATES_FILE"
-  stop_scan_wireproxy
+  local ep best_line total slot result good_count=0 tested=0
+  local -a candidates=() ports=() wave=()
+  # Пробы идут через свои инстансы wireproxy: боевой $PROXY_CONF перебор не трогает,
+  # его меняет только apply_best_line в конце, на уже выбранного победителя.
+  mapfile -t candidates < "$CANDIDATES_FILE"
+  total="${#candidates[@]}"
+  mapfile -t ports < <(pick_scan_socks_ports "$(race_jobs)")
+  [[ "${#ports[@]}" -gt 0 ]] || { err "Не нашёл свободных локальных портов для пробных инстансов wireproxy."; exit 1; }
+  while [[ "$tested" -lt "$total" ]]; do
+    wave=("${candidates[@]:tested:${#ports[@]}}")
+    log "Проверяю одновременно: ${wave[*]}"
+    for slot in "${!wave[@]}"; do
+      (race_probe "$slot" "${wave[$slot]}" "${ports[$slot]}") &
+    done
+    wait
+    for slot in "${!wave[@]}"; do
+      ep="${wave[$slot]}"
+      result="$TMP_DIR/race/$slot/result.tsv"
+      if [[ -s "$result" ]]; then cat "$result" >> "$RESULT_FILE"; fi
+      case "$(awk -F'\t' '{print $2 ":" $10}' "$result" 2>/dev/null || true)" in
+        OK:MATCH) ok "$ep работает и соответствует policy"; good_count=$((good_count + 1)) ;;
+        OK:*) warn "$ep работает, но не соответствует policy" ;;
+        *) warn "$ep не подошёл" ;;
+      esac
+      rm -rf -- "${TMP_DIR:?}/race/$slot"
+    done
+    tested=$((tested + ${#wave[@]}))
+    if [[ "$tested" -ge "$RACE_FIRST" && "$good_count" -ge "$ENOUGH_GOOD" ]]; then break; fi
+  done
   if [[ "$tested" -lt "$total" ]]; then log "Проверено кандидатов: $tested из $total (ранняя остановка)."; fi
+  # Не ответил никто — значит, скорее всего, нет сети у самого сервера: все адреса разом в плохие
+  # не попадают, иначе сбой на несколько минут исключал бы их на сутки.
+  if awk -F'\t' '$2=="OK"{found=1} END{exit !found}' "$RESULT_FILE"; then remember_results "$RESULT_FILE"; fi
   echo; echo "=== Результаты проверки ==="
   command -v column >/dev/null 2>&1 && column -t -s $'\t' "$RESULT_FILE" || cat "$RESULT_FILE"
   best_line="$(pick_best_line "$RESULT_FILE")"
@@ -1237,12 +1340,14 @@ select_best_endpoint_warpscout() {
   : > "$RESULT_FILE"
   CURRENT_SCANNER="warpscout"
   log "Финально проверяю найденный WARPSCOUT endpoint через wireproxy: $endpoint"
-  if ! test_endpoint "$endpoint"; then
-    stop_scan_wireproxy
+  local probe_rc=0
+  test_endpoint "$endpoint" || probe_rc=$?
+  stop_scan_wireproxy
+  remember_results "$RESULT_FILE"
+  if [[ "$probe_rc" -ne 0 ]]; then
     warn "WARPSCOUT endpoint не прошёл финальную проверку Manager."
     return 1
   fi
-  stop_scan_wireproxy
   if [[ "$LAST_POLICY_MATCH" != "1" ]]; then
     if [[ "$POLICY_MODE" == "prefer" && "$SCANNER" == "warpscout" ]]; then
       warn "WARPSCOUT endpoint не соответствует policy; принимаю fallback в mode=prefer."
@@ -1259,7 +1364,7 @@ select_best_endpoint_warpscout() {
 
 select_best_endpoint() {
   begin_scan_transaction || exit 1
-  SCAN_SOCKS_PORT="$(pick_scan_socks_port)" || { err "Не нашёл свободный локальный порт для теневого инстанса wireproxy."; exit 1; }
+  SCAN_SOCKS_PORT="$(pick_scan_socks_ports 1)" || { err "Не нашёл свободный локальный порт для теневого инстанса wireproxy."; exit 1; }
   init_scan_proxy_conf || exit 1
   case "$SCANNER" in
     native) select_best_endpoint_native ;;
@@ -1391,9 +1496,25 @@ merge_address_lines() {
   return 1
 }
 
+# Версии до 1.2.10 ставили проверку раз в 10 минут: мёртвый endpoint успевал надолго увести
+# трафик мимо WARP. Переписывается только это расписание по умолчанию, своё не трогается.
+speed_up_schedule() {
+  local staged
+  grep -q '^\*/10 \* \* \* \* root .*warp-wireproxy-native\.sh --check' "$CRON_FILE" 2>/dev/null || return 0
+  staged="$(mktemp "$CRON_FILE.XXXXXX")" || return 1
+  if sed 's#^\*/10 \(\* \* \* \* root .*warp-wireproxy-native\.sh --check\)#*/2 \1#' "$CRON_FILE" > "$staged" &&
+    chmod 0644 "$staged" && mv -f "$staged" "$CRON_FILE"; then
+    log "Проверка WARP теперь идёт раз в 2 минуты вместо 10: $CRON_FILE"
+    return 0
+  fi
+  rm -f "$staged"
+  return 1
+}
+
 run_check_and_repair() {
   [[ -f "$PROXY_CONF" ]] || { err "Не найден $PROXY_CONF. Сначала запусти обычную установку без --check."; exit 1; }
   find_wireproxy_bin >/dev/null 2>&1 || { err "wireproxy не найден. Сначала запусти обычную установку без --check."; exit 1; }
+  speed_up_schedule || warn "Не удалось ускорить расписание проверки: $CRON_FILE"
   load_socks_bind_from_proxy || exit 1
   cleanup_system_warp_routes || exit 1
   if service_switched_off; then
@@ -1421,8 +1542,12 @@ run_check_and_repair() {
   select_best_endpoint
   choose_family ipv4-ok || exit 1
   final_check || { fall_back_to_ipv4 && final_check; } || exit 1
+  if [[ "$BEST_ENDPOINT" == "$SCAN_ORIGINAL_ENDPOINT" ]]; then
+    echo; ok "Endpoint оставлен прежним: $BEST_ENDPOINT"
+  else
+    echo; ok "Endpoint был автоматически заменён на рабочий: $BEST_ENDPOINT"
+  fi
   commit_scan_transaction
-  echo; ok "Endpoint был автоматически заменён на рабочий: $BEST_ENDPOINT"
   print_result
 }
 
@@ -1475,6 +1600,7 @@ EOF_RESULT
 cleanup() {
   local rc=$?
   trap - EXIT INT TERM
+  stop_race
   stop_scan_wireproxy
   rollback_registration_transaction
   rollback_install_transaction
