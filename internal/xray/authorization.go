@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"strings"
+
+	"github.com/google/uuid"
 
 	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 )
@@ -74,10 +77,20 @@ func peerSelector(public string) [32]byte {
 	return sha256.Sum256([]byte(normalizedPeerKey(public)))
 }
 
+// BalancerHopID is the credential of the VLESS hop the panel puts in place of a loopback between balancers.
+func BalancerHopID(tag string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("3x-ui balancer hop "+tag)).String()
+}
+
 func handlerAuthorization(inbound *InboundConfig) inboundAuthorization {
 	users := make(inboundAuthorization)
 	if inbound.Tag == "" {
 		return users
+	}
+	// The hop between balancers is the panel's own: no client holds its key, so taking it away revokes nothing.
+	hopID := ""
+	if strings.HasPrefix(inbound.Tag, BalancerLoopbackPrefix) {
+		hopID = BalancerHopID(inbound.Tag)
 	}
 	var settings struct {
 		Clients  []map[string]any
@@ -89,6 +102,9 @@ func handlerAuthorization(inbound *InboundConfig) inboundAuthorization {
 	}
 	for _, entries := range [][]map[string]any{settings.Clients, settings.Peers} {
 		for _, entry := range entries {
+			if id, _ := entry["id"].(string); hopID != "" && id == hopID {
+				continue
+			}
 			if key, ok := userAuthorizationKey(inbound.Protocol, entry); ok {
 				email, _ := entry["email"].(string)
 				users.add(email, key)

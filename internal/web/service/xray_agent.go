@@ -54,10 +54,18 @@ func (s *XrayService) GetAgentConfig(nodeID int) (*xray.Config, error) {
 	if err := inertTunnelOutbounds(xrayConfig); err != nil {
 		return nil, err
 	}
-	notes := append(repairLeftOut(xrayConfig, left), leaveNodesOutOfBalancers(xrayConfig)...)
-	setAgentConfigProblem(nodeID, adjustedConfigProblem(notes))
+	tunnels, err := s.reverseTunnels(db, inbounds)
+	if err != nil {
+		return nil, err
+	}
+	notes := append(expandSecondFallbacks(xrayConfig, left, tunnels), repairLeftOut(xrayConfig, left)...)
+	notes = append(notes, leaveNodesOutOfBalancers(xrayConfig)...)
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
+	if note := bridgeBalancerFallbacks(xrayConfig, agentHopBasePort, tunnels); note != "" {
+		notes = append(notes, note)
+	}
+	setAgentConfigProblem(nodeID, adjustedConfigProblem(notes))
 	return xrayConfig, nil
 }
 

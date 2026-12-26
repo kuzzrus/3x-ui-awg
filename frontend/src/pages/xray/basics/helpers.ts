@@ -165,6 +165,7 @@ export function propagateOutboundTagRename(
   if (Array.isArray(balancers)) {
     for (const balancer of balancers) {
       if (balancer?.fallbackTag === oldTag) balancer.fallbackTag = newTag;
+      if (balancer?.fallbackTag2 === oldTag) balancer.fallbackTag2 = newTag;
       if (Array.isArray(balancer?.selector)) {
         balancer.selector = balancer.selector.map((sel) => (sel === oldTag ? newTag : sel));
       }

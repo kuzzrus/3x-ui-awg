@@ -27,6 +27,8 @@ type Config struct {
 	Geodata          json_util.RawMessage `json:"geodata,omitempty"`
 	Env              json_util.RawMessage `json:"env,omitempty"`
 	OpenVPN          *openvpn.Plan        `json:"-"`
+	// ReverseTunnels are the reverse tunnels of its own clients that the panel's config was built with.
+	ReverseTunnels []string `json:"-"`
 }
 
 // Redacted removes process-local bridge credentials from exported snapshots.

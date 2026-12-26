@@ -85,6 +85,8 @@ export const BalancerObjectSchema = z
     tag: z.string().trim().min(1),
     selector: z.array(z.string()),
     fallbackTag: z.string().optional(),
+    // Panel-only: the outbound for when fallbackTag does not answer either; the panel turns it into balancers.
+    fallbackTag2: z.string().optional(),
     strategy: BalancerStrategySchema.optional(),
     nodeMembers: BalancerNodeMembersSchema.optional(),
   })

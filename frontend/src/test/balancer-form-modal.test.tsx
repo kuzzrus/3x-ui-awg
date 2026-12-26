@@ -116,6 +116,7 @@ describe('BalancerFormModal', () => {
       strategy: 'random',
       selector: ['proxy'],
       fallbackTag: 'B',
+      fallbackTag2: '',
       nodeIds: [],
       nodeClient: '',
     };
@@ -142,6 +143,82 @@ describe('BalancerFormModal', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  function renderWithFallbacks(
+    fallbackTag: string,
+    fallbackTag2: string,
+    outboundTags = ['proxy', 'direct'],
+  ) {
+    const onConfirm = vi.fn();
+    renderWithProviders(
+      <BalancerFormModal
+        open
+        balancer={{
+          tag: 'A',
+          strategy: 'leastPing',
+          selector: ['lv'],
+          fallbackTag,
+          fallbackTag2,
+          nodeIds: [],
+          nodeClient: '',
+        }}
+        outboundTags={outboundTags}
+        balancerTags={['B']}
+        balancers={[{ tag: 'B', selector: ['direct'] }]}
+        templateSettings={null}
+        otherTags={['B']}
+        onClose={() => {}}
+        onConfirm={onConfirm}
+      />,
+    );
+    return onConfirm;
+  }
+
+  const disabled = (label: string) => selectOf(label).classList.contains('ant-select-disabled');
+
+  it('offers Fallback 2 only after an outbound as Fallback 1', () => {
+    renderModal();
+    expect(disabled('Fallback 2')).toBe(true);
+
+    pick('Fallback 1', 'proxy');
+
+    expect(disabled('Fallback 2')).toBe(false);
+  });
+
+  it('does not offer Fallback 1 again as Fallback 2', () => {
+    renderWithFallbacks('proxy', '');
+    expect(optionTitles('Fallback 2')).toEqual(['(None)', 'direct']);
+  });
+
+  it('confirms both fallbacks', async () => {
+    const onConfirm = renderWithFallbacks('proxy', 'direct');
+
+    fireEvent.click(primaryButton());
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ fallbackTag: 'proxy', fallbackTag2: 'direct' }),
+    );
+  });
+
+  it('drops Fallback 2 once Fallback 1 is a balancer, which has its own fallback', async () => {
+    const onConfirm = renderWithFallbacks('proxy', 'direct');
+
+    pick('Fallback 1', 'BalancerB');
+    expect(disabled('Fallback 2')).toBe(true);
+    fireEvent.click(primaryButton());
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ fallbackTag: 'B', fallbackTag2: '' }),
+    );
+  });
+
+  // The step to Fallback 2 picks Fallback 1 by the start of its tag, as every selector does.
+  it('warns that other outbounds begin like Fallback 1', () => {
+    renderWithFallbacks('ee', 'proxy', ['ee', 'ee-backup', 'proxy']);
+    expect(document.querySelector('.ant-alert-warning')?.textContent).toContain('ee-backup');
+  });
+
   it('offers the nodes of the panel and not the transitive sub-nodes under them', () => {
     renderModal();
     expect(optionTitles('Nodes')).toEqual(['berlin', 'paris']);
@@ -162,6 +239,7 @@ describe('BalancerFormModal', () => {
       strategy: 'random',
       selector: [],
       fallbackTag: '',
+      fallbackTag2: '',
       nodeIds: [11, 10],
       nodeClient: 'relay@example.com',
     });
@@ -187,6 +265,7 @@ describe('BalancerFormModal', () => {
       strategy: 'leastPing',
       selector: [],
       fallbackTag: '',
+      fallbackTag2: '',
       nodeIds: [11],
       nodeClient: 'alice@example.com',
     });

@@ -190,12 +190,16 @@ func addBlackhole(cfg *xray.Config) {
 	if outboundTagSet(cfg.OutboundConfigs)[missingOutboundTag] {
 		return
 	}
+	appendOutbounds(cfg, json.RawMessage(`{"protocol":"blackhole","tag":"`+missingOutboundTag+`"}`))
+}
+
+// appendOutbounds adds the outbounds after those of the config, so none becomes its default.
+func appendOutbounds(cfg *xray.Config, added ...json.RawMessage) {
 	var list []json.RawMessage
 	if len(cfg.OutboundConfigs) > 0 && json.Unmarshal(cfg.OutboundConfigs, &list) != nil {
 		return
 	}
-	list = append(list, json.RawMessage(`{"protocol":"blackhole","tag":"`+missingOutboundTag+`"}`))
-	if raw, err := json.Marshal(list); err == nil {
+	if raw, err := json.Marshal(append(list, added...)); err == nil {
 		cfg.OutboundConfigs = raw
 	}
 }
@@ -523,7 +527,7 @@ func selectsAny(tags map[string]bool, selector []any) bool {
 // extendSubjectSelector adds prefixes to the subjectSelector of an observatory, which it leaves alone when there is none.
 func extendSubjectSelector(raw json_util.RawMessage, prefixes []string) json_util.RawMessage {
 	var section map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &section) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &section) != nil || section == nil {
 		return raw
 	}
 	selector, _ := section["subjectSelector"].([]any)
