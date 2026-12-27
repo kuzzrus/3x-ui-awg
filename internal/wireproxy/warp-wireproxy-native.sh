@@ -1215,12 +1215,14 @@ pick_best_line() {
   printf '%s' "$best_line"
 }
 
-# Боевой туннель, вернувшийся сам, не переносим, но один и тот же адрес — не чаще раза в 15 минут:
-# повторный отказ в это время уже не разовый обрыв, и тогда endpoint меняется.
+# Боевой туннель, вернувшийся сам, не переносим — но только после разового обрыва: адрес, ответивший
+# в гонке хуже победителя, теряет запросы, а второй отказ того же адреса за 6 часов уже не случайность.
 keep_recovered_tunnel() {
   local endpoint="$1" mark="$WG_DIR/warp-endpoint.kept"
-  [[ "$(cat "$mark" 2>/dev/null)" != "$endpoint" || -z "$(find "$mark" -mmin -15 2>/dev/null)" ]] || return 1
-  quick_warp_check || return 1
+  ! awk -F'\t' -v ep="$endpoint" '$1==ep && $2=="OK"{found=1} END{exit !found}' "$RESULT_FILE" || return 1
+  [[ "$(cat "$mark" 2>/dev/null)" != "$endpoint" || -z "$(find "$mark" -mmin -360 2>/dev/null)" ]] || return 1
+  # Одна попытка: вернувшийся туннель отвечает сразу, а мёртвый задержал бы переезд.
+  QUICK_CHECK_RETRIES=1 quick_warp_check || return 1
   printf '%s\n' "$endpoint" > "$mark"
 }
 
