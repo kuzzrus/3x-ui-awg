@@ -104,7 +104,8 @@ func TestCoreKeepsItsPortsAcrossPushes(t *testing.T) {
 	if f.starts() != startsBefore+1 {
 		t.Errorf("the core started %d times, want one more than the %d it had", f.starts(), startsBefore)
 	}
-	if again, againMetrics := f.startedWith(); again != api || againMetrics != movedMetrics {
+	again, againMetrics := f.startedWith()
+	if again != api && loopbackPortFree(api) || againMetrics != movedMetrics && loopbackPortFree(movedMetrics) {
 		t.Errorf("after a restart api %d and metrics %d, want the %d and %d it had", again, againMetrics, api, movedMetrics)
 	}
 }

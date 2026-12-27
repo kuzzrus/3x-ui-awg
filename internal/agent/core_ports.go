@@ -34,10 +34,16 @@ func (c *Core) localize(cfg *xray.Config) {
 	c.mu.Lock()
 	ports := c.ports
 	c.mu.Unlock()
+	keepsMetrics := ports.metrics != 0 && ports.metricsHost == metricsHost && !slices.Contains(taken, ports.metrics)
 	if ports.api == 0 || slices.Contains(taken, ports.api) {
-		ports.api = chooseCorePort("api", cfg.InboundConfigs[api].Port, taken)
+		// The metrics listener claims a port too: the one it keeps, or else the config's, which it asks for next.
+		claimed := pushedMetrics
+		if keepsMetrics {
+			claimed = ports.metrics
+		}
+		ports.api = chooseCorePort("api", cfg.InboundConfigs[api].Port, append(slices.Clone(taken), claimed))
 	}
-	if pushedMetrics != 0 && (ports.metrics == 0 || ports.metricsHost != metricsHost || ports.metrics == ports.api || slices.Contains(taken, ports.metrics)) {
+	if pushedMetrics != 0 && (!keepsMetrics || ports.metrics == ports.api) {
 		ports.metrics = chooseCorePortAt(metricsHost, "metrics", pushedMetrics, append(slices.Clone(taken), ports.api))
 		ports.metricsHost = metricsHost
 	}
