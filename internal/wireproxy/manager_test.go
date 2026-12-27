@@ -83,8 +83,8 @@ func TestEmbeddedScriptsAreTheReleaseAssets(t *testing.T) {
 		script []byte
 		want   string
 	}{
-		{"warpwp.sh of v1.3.14", managerScript, "8f5f42c37a2b2bc246926c9876e7e7079ede6b9a54ea3b559409a266c4221c01"},
-		{"warp-wireproxy-native.sh of v1.3.14", nativeScript, "dc241ce3adc2504f50cc664b574dc954b5c257922532ed3964fec309ef6ee18f"},
+		{"warpwp.sh of v1.3.15", managerScript, "9452485f0b2073b68ed7f7e20e9fba21b5290f9e7495c97057af5faeca60e30e"},
+		{"warp-wireproxy-native.sh of v1.3.15", nativeScript, "3be450993b52d7bfca08dea6b8f2a81fca7af5733f5afb0f553b689b3d66a6df"},
 	} {
 		sum := sha256.Sum256(tc.script)
 		if got := hex.EncodeToString(sum[:]); got != tc.want {
