@@ -4,7 +4,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.3.14"
+VERSION="1.3.15"
 REPO_SLUG="kuzzrus/WARP_WireProxy_Manager"
 GITHUB_API="https://api.github.com/repos/$REPO_SLUG"
 RELEASE_DOWNLOAD_BASE="https://github.com/$REPO_SLUG/releases/download"
@@ -567,7 +567,7 @@ doctor() { status; }
 show_logs() { echo "--- $LOG_FILE ---"; tail -n 120 "$LOG_FILE" 2>/dev/null || true; echo; echo "--- $TIMER_LOG_FILE ---"; tail -n 80 "$TIMER_LOG_FILE" 2>/dev/null || true; echo; journalctl -u wireproxy -n 80 --no-pager 2>/dev/null || true; }
 # Файлы в /etc/wireguard, созданные этим проектом. Всё остальное в каталоге
 # принадлежит пользователю: чужие wg0.conf и т.п. не трогаем никогда.
-WG_OWNED_FILES=(warp.conf warp.wireproxy.conf proxy.conf warp-account.json warp-private.key warp-endpoints.good warp-endpoints.bad warp-endpoints.good.tmp warp-endpoints.bad.tmp warp-endpoint.kept warp-ipv6.failed)
+WG_OWNED_FILES=(warp.conf warp.wireproxy.conf proxy.conf warp-account.json warp-private.key warp-endpoints.good warp-endpoints.bad warp-endpoints.good.tmp warp-endpoints.bad.tmp warp-endpoint.kept warp-ipv6.failed warp-loss.restarted warp-loss.seen)
 remove_project_wg_files() {
   local f
   for f in "${WG_OWNED_FILES[@]}"; do rm -f "$WG_DIR/$f"; done

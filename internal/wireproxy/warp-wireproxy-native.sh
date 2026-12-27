@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.11"
+VERSION="1.2.12"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -51,6 +51,13 @@ PORT_WAIT_TRIES="30"  # 30 x 0.1s = 3s ожидания, пока wireproxy за
 QUICK_CHECK_RETRIES="2"      # попыток quick_warp_check перед тем как считать WARP мёртвым
 QUICK_CHECK_RETRY_DELAY="2"  # секунд паузы между попытками quick_warp_check
 FINAL_CHECK_ATTEMPTS="3"     # попыток финальной проверки после смены endpoint
+# Туннель может отвечать и при этом терять запросы: LOSS_LIMIT неответивших из LOSS_PROBES на двух
+# проверках подряд — это restart.
+LOSS_PROBES="10"
+LOSS_LIMIT="3"
+LOSS_TIMEOUT="5"             # столько же ждёт ответа observatory Xray
+LOSS_RESTART_MINUTES="60"    # следующий такой restart не раньше
+LOSS_UNHELPED_MINUTES="360"  # а если потери остались и после него — не раньше этого
 
 WG_DIR="/etc/wireguard"
 WARP_CONF="$WG_DIR/warp.wireproxy.conf"
@@ -1556,6 +1563,40 @@ speed_up_schedule() {
   return 1
 }
 
+tunnel_loses_requests() {
+  local lost=0 i
+  for ((i = 0; i < LOSS_PROBES && lost < LOSS_LIMIT; i++)); do
+    LC_ALL=C curl -m "$LOSS_TIMEOUT" -sS -x "$(socks_proxy_url)" "$TEST_URL" >/dev/null 2>&1 || lost=$((lost + 1))
+  done
+  ((lost >= LOSS_LIMIT))
+}
+
+# Потери при живом туннеле бывают у отдельного UDP-потока, и лечит это restart: у туннеля новый
+# исходящий порт. Разовый всплеск не повод, а не помогший restart не повторяется каждый час.
+restart_if_lossy() {
+  local seen="$WG_DIR/warp-loss.seen" mark="$WG_DIR/warp-loss.restarted" endpoint wait
+  tunnel_loses_requests || { rm -f "$seen"; return 0; }
+  ! switched_off_during_check || return 0  # Stop во время проб: отвечать было некому
+  warn "WARP отвечает, но теряет запросы: $LOSS_LIMIT пробных запроса не прошли (лимит ${LOSS_TIMEOUT}с)."
+  # В отметке — сколько минут после её записи restart не повторяется.
+  wait="$(cat "$mark" 2>/dev/null || true)"
+  [[ -z "$(find "$mark" -mmin -"${wait:-$LOSS_RESTART_MINUTES}" 2>/dev/null)" ]] || return 0
+  endpoint="$(get_current_endpoint || true)"
+  if [[ "$(cat "$seen" 2>/dev/null)" != "$endpoint" || -z "$(find "$seen" -mmin -60 2>/dev/null)" ]]; then
+    log "Если потери повторятся на следующей проверке, wireproxy будет перезапущен."
+    printf '%s\n' "$endpoint" > "$seen"
+    return 0
+  fi
+  printf '%s\n' "$LOSS_RESTART_MINUTES" > "$mark" || return 0  # без отметки restart повторялся бы без конца
+  rm -f "$seen"
+  log "Потери две проверки подряд: перезапускаю wireproxy (новый исходящий порт), endpoint не меняю."
+  restart_wireproxy || return 1
+  if tunnel_loses_requests && ! switched_off_during_check; then
+    printf '%s\n' "$LOSS_UNHELPED_MINUTES" > "$mark"
+    warn "Перезапуск не помог: следующий — не раньше чем через $((LOSS_UNHELPED_MINUTES / 60)) часов."
+  fi
+}
+
 run_check_and_repair() {
   [[ -f "$PROXY_CONF" ]] || { err "Не найден $PROXY_CONF. Сначала запусти обычную установку без --check."; exit 1; }
   find_wireproxy_bin >/dev/null 2>&1 || { err "wireproxy не найден. Сначала запусти обычную установку без --check."; exit 1; }
@@ -1579,6 +1620,7 @@ run_check_and_repair() {
     echo "$BEST_TRACE"; echo; echo "Текущий endpoint: $(get_current_endpoint)"; echo "Кэш good endpoint'ов: $GOOD_ENDPOINTS_FILE"
     # Только сообщаем: перескан судит по имени, и из-за 1.1.1.1 он перезапускал бы прокси каждый раз.
     probe_warp "$TEST4_URL" || warn "IPv4 через WARP не отвечает (проверен 1.1.1.1)."
+    restart_if_lossy || exit 1
     exit 0
   fi
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: перескан не нужен."; exit 0; fi
