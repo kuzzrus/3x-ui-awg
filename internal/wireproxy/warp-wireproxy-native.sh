@@ -5,7 +5,7 @@
 
 set -Eeuo pipefail
 
-VERSION="1.2.10"
+VERSION="1.2.11"
 SOCKS_HOST="127.0.0.1"
 SOCKS_PORT="40000"
 SOCKS_HOST_EXPLICIT="0"
@@ -76,6 +76,8 @@ INTERNAL_LOCK_FILE="/var/lock/warpwp-native.lock"
 INTERNAL_LOCK_HELD="0"
 SCAN_TRANSACTION_ACTIVE="0"
 SCAN_ORIGINAL_ENDPOINT=""
+# Починка оставила боевой туннель как есть: он вернулся сам, пока шёл перебор.
+LIVE_TUNNEL_KEPT="0"
 REGISTRATION_TRANSACTION_ACTIVE="0"
 REGISTRATION_TRANSACTION_DIR=""
 INSTALL_TRANSACTION_ACTIVE="0"
@@ -1213,8 +1215,17 @@ pick_best_line() {
   printf '%s' "$best_line"
 }
 
+# Боевой туннель, вернувшийся сам, не переносим, но один и тот же адрес — не чаще раза в 15 минут:
+# повторный отказ в это время уже не разовый обрыв, и тогда endpoint меняется.
+keep_recovered_tunnel() {
+  local endpoint="$1" mark="$WG_DIR/warp-endpoint.kept"
+  [[ "$(cat "$mark" 2>/dev/null)" != "$endpoint" || -z "$(find "$mark" -mmin -15 2>/dev/null)" ]] || return 1
+  quick_warp_check || return 1
+  printf '%s\n' "$endpoint" > "$mark"
+}
+
 apply_best_line() {
-  local best_line="$1"
+  local best_line="$1" current
   BEST_ENDPOINT="$(printf '%s' "$best_line" | awk -F'\t' '{print $1}')"
   BEST_TIME="$(printf '%s' "$best_line" | awk -F'\t' '{print $3}')"
   BEST_COLO="$(printf '%s' "$best_line" | awk -F'\t' '{print $5}')"
@@ -1223,10 +1234,15 @@ apply_best_line() {
   BEST_STABLE="$(printf '%s' "$best_line" | awk -F'\t' '{print $9}')"
   BEST_SCANNER="$(printf '%s' "$best_line" | awk -F'\t' '{print $11}')"
   if switched_off_during_check; then log "wireproxy.service выключили во время проверки: endpoint не меняю."; exit 0; fi
-  # Победитель проверен на пробном инстансе, поэтому боевой переключается restart'ом. Но если это
-  # текущий адрес и боевой прокси на нём снова отвечает, restart только оборвал бы соединения.
-  if [[ "$CHECK_ONLY" == "1" && "$BEST_ENDPOINT" == "$(get_current_endpoint || true)" ]] && probe_warp "$TEST_URL"; then
+  # Победитель проверен на пробном инстансе, поэтому боевой переключается restart'ом. Но если боевой
+  # прокси тем временем снова отвечает, restart только оборвал бы соединения.
+  current="$(get_current_endpoint || true)"
+  if [[ "$CHECK_ONLY" == "1" && "$BEST_ENDPOINT" == "$current" ]] && probe_warp "$TEST_URL"; then
     log "Текущий endpoint снова отвечает и остаётся лучшим: wireproxy не перезапускаю."
+  elif [[ "$CHECK_ONLY" == "1" && "$BEST_ENDPOINT" != "$current" ]] && keep_recovered_tunnel "$current"; then
+    LIVE_TUNNEL_KEPT="1"
+    log "Туннель на $current вернулся сам, пока шёл перебор: endpoint не меняю и wireproxy не перезапускаю."
+    return 0
   else
     set_endpoint "$BEST_ENDPOINT" || return 1
     restart_wireproxy || return 1
@@ -1463,11 +1479,12 @@ unpin_names() {
 # Имена сайтов идут по IPv6, только пока он отвечает через туннель: решается заново на каждой
 # проверке, потому что wireproxy берёт один адрес и на IPv4 сам не переходит.
 choose_family() {
-  local pinned="0"
+  local pinned="0" failed="$WG_DIR/warp-ipv6.failed"
   grep -qi '^[[:space:]]*Address[[:space:]]*=.*:' "$PROXY_CONF" || return 0
   if grep -qxF "$PIN_COMMENT" "$PROXY_CONF"; then
-    # Час после правки конфига на IPv6 не возвращаемся: мигающий IPv6 перезапускал бы прокси каждый раз.
-    [[ -z "$(find "$PROXY_CONF" -mmin -60)" ]] || return 0
+    # Час после неудачной пробы на IPv6 не возвращаемся: мигающий IPv6 перезапускал бы прокси каждый раз.
+    # Отметка своя, а не время конфига: смена endpoint не должна откладывать возврат.
+    [[ -z "$(find "$failed" -mmin -60 2>/dev/null)" ]] || return 0
     pinned="1"
   elif grep -qi '^\[Resolve\]' "$PROXY_CONF"; then
     return 0  # раздел пользователя
@@ -1480,10 +1497,11 @@ choose_family() {
     log "IPv6 через WARP отвечает: сайты с IPv6 идут по нему."
   else
     # Следующая проба IPv6 тоже через час: неудачная длится до 28 секунд и держала бы lock на каждой проверке.
-    [[ "$pinned" == "0" ]] || { touch "$PROXY_CONF"; return 0; }
+    [[ "$pinned" == "0" ]] || { touch "$failed"; return 0; }
     # Замолчал и IPv4 — это обрыв туннеля, а не IPv6.
     [[ "${1:-}" == "ipv4-ok" ]] || probe_warp "$TEST4_URL" || return 0
     pin_names_to_ipv4 "$PROXY_CONF" || return 1
+    touch "$failed"
     warn "IPv6 через WARP не отвечает: сайты остаются на IPv4."
   fi
   restart_wireproxy
@@ -1496,6 +1514,7 @@ fall_back_to_ipv4() {
   grep -qi '^\[Resolve\]' "$PROXY_CONF" && return 1  # уже IPv4 или раздел пользователя
   ! probe_warp "$TEST_URL" || return 0  # туннель вернулся сам: перезапуск только оборвал бы соединения
   pin_names_to_ipv4 "$PROXY_CONF" || return 1
+  touch "$WG_DIR/warp-ipv6.failed"
   warn "Сайты по IPv6 через WARP не открываются: перевожу имена на IPv4."
   restart_wireproxy
 }
@@ -1565,6 +1584,11 @@ run_check_and_repair() {
   # Транзакция установки здесь не нужна: scan меняет только Endpoint, а его откатывает
   # scan-транзакция. Незакрытая транзакция установки возвращала мёртвый endpoint на выходе.
   select_best_endpoint
+  if [[ "$LIVE_TUNNEL_KEPT" == "1" ]]; then
+    commit_scan_transaction
+    echo; ok "Endpoint оставлен прежним: $(get_current_endpoint)"
+    return 0
+  fi
   choose_family ipv4-ok || exit 1
   final_check || { fall_back_to_ipv4 && final_check; } || exit 1
   if [[ "$BEST_ENDPOINT" == "$SCAN_ORIGINAL_ENDPOINT" ]]; then
