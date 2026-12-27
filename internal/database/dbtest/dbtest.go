@@ -3,10 +3,12 @@
 package dbtest
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
@@ -16,6 +18,14 @@ var migrated struct {
 	once sync.Once
 	data []byte
 	err  error
+}
+
+var beforeClose []func(context.Context) error
+
+// BeforeClose makes InitDB's cleanup call wait before it closes the database, for background
+// work that may still be using it. Call it from a test package's init.
+func BeforeClose(wait func(context.Context) error) {
+	beforeClose = append(beforeClose, wait)
 }
 
 // InitDB opens a new, fully migrated panel database at path and closes it when
@@ -42,7 +52,16 @@ func InitDB(t testing.TB, path string) {
 	if err := open(path); err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
-	t.Cleanup(func() { _ = database.CloseDB() })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for _, wait := range beforeClose {
+			if err := wait(ctx); err != nil {
+				t.Errorf("wait for work still using %s: %v", path, err)
+			}
+		}
+		_ = database.CloseDB()
+	})
 	// A serving panel always has its first user; a copied template already does.
 	if _, _, err := database.EnsureFirstUser(); err != nil {
 		t.Fatalf("EnsureFirstUser: %v", err)
